@@ -1252,7 +1252,6 @@
       const field = (key, extraClass) => (configMap[key] ? renderConfigSetting(configMap[key], extraClass) : '');
       const advancedRules = data.advanced_rules || {};
       const advancedDefaults = data.advanced_defaults || {};
-      const advancedHtml = renderAdvancedRules(advancedRules, advancedDefaults);
       const activeTab = SETTINGS_TABS.some(([value]) => value === state.settingsTab)
         ? state.settingsTab
         : 'general';
