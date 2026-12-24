@@ -158,21 +158,28 @@ class TmdbClient:
         text = query.strip()
         if not text or not self._settings.configured:
             return []
+        # 中文候选使用配置语言（默认 zh-CN）；纯英文候选使用 en-US，
+        # 这样 TMDB 才会返回英文标题（例如 Silver Ornaments / 原名 银饰）。
+        effective_language = (
+            self._settings.language if _HAN_RE.search(text) else "en-US"
+        )
         cache_key = (
-            f"tmdb.search|{self._settings.language}|{year if year is not None else ''}|"
+            f"tmdb.search|{effective_language}|{year if year is not None else ''}|"
             f"{text.casefold()}"
         )
         cached = self._cache_get(cache_key)
         if cached is not None:
             return cached
-        movies = self._fetch_search(text, year)
+        movies = self._fetch_search(text, year, effective_language)
         self._cache_set(cache_key, movies)
         return movies
 
-    def _fetch_search(self, query: str, year: Optional[int]) -> list[TmdbMovie]:
+    def _fetch_search(
+        self, query: str, year: Optional[int], language: str
+    ) -> list[TmdbMovie]:
         params: dict[str, str] = {
             "query": query,
-            "language": self._settings.language,
+            "language": language,
             "include_adult": "true",
             "page": "1",
         }
@@ -369,7 +376,10 @@ def _best_tmdb_match(
 
 
 def _select_titles(
-    movie: TmdbMovie, matched_query: str, existing_chinese: Optional[str]
+    movie: TmdbMovie,
+    matched_query: str,
+    existing_chinese: Optional[str],
+    existing_english: Optional[str],
 ) -> tuple[Optional[str], Optional[str]]:
     query = matched_query.strip()
     query_has_han = bool(_HAN_RE.search(query))
@@ -378,12 +388,14 @@ def _select_titles(
     english: Optional[str] = None
 
     if query_has_han:
-        # 中文候选命中：保留文件名中的中文标题；英文名取 TMDB 原始/本地英文标题
+        # 中文候选命中：保留文件名中的中文标题；英文名优先取 TMDB，缺失时保留原识别
         chinese = query
         for candidate in (movie.original_title, movie.title):
             if candidate and _LATIN_RE.search(candidate) and not _HAN_RE.search(candidate):
                 english = candidate
                 break
+        if english is None and existing_english and _LATIN_RE.search(existing_english):
+            english = existing_english
     elif query_has_latin:
         # 纯英文文件名：保持英文命名，不把 TMDB 中文译名强行引入成中文片名
         english = query
@@ -429,7 +441,10 @@ def enrich_with_tmdb(
         return classification
     movie, matched_query = match
     existing_chinese = cat3_result.chinese_title if cat3_result is not None else None
-    chinese, english = _select_titles(movie, matched_query, existing_chinese)
+    existing_english = cat3_result.english_title if cat3_result is not None else None
+    chinese, english = _select_titles(
+        movie, matched_query, existing_chinese, existing_english
+    )
     resolved_year = year if year is not None else movie.release_year
 
     def clean_title(title: Optional[str]) -> Optional[str]:

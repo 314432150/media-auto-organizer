@@ -170,6 +170,50 @@ def test_enrich_with_tmdb_drops_tail_noise_and_keeps_english(env):
     assert enriched.decision.value == "AUTO_CANDIDATE"
 
 
+def test_tmdb_real_client_latin_query_uses_en_us_and_fixes_silver(env):
+    calls: list[str] = []
+
+    def urlopen(request, timeout=None):
+        calls.append(request.full_url)
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(request.full_url).query)
+        if query.get("query") == ["Silver Ornaments"]:
+            return FakeResponse(
+                {
+                    "results": [
+                        {
+                            "id": 456,
+                            "title": "Silver Ornaments",
+                            "original_title": "银饰",
+                            "release_date": "2005-05-13",
+                            "popularity": 5.0,
+                            "vote_count": 10,
+                            "original_language": "zh",
+                        }
+                    ]
+                }
+            )
+        return FakeResponse({"results": []})
+
+    client = TmdbClient(
+        TmdbSettings(enabled=True, access_token="token", language="zh-CN"),
+        env.database,
+        urlopen=urlopen,
+    )
+    name = "Silver.Ornaments.Uncut.2005.mp4"
+    baseline = classify(name, env.config, env.rules)
+    assert baseline.suggested_name == "Silver Ornaments Uncut (2005)"
+
+    enriched = enrich_with_tmdb(client, name, env.config, env.rules, baseline)
+    assert enriched.suggested_name == "Silver Ornaments (2005)"
+    assert enriched.result.chinese_title is None
+    assert enriched.result.english_title == "Silver Ornaments"
+    assert any("Silver%20Ornaments" in url for url in calls)
+    matched_url = next(url for url in calls if "Silver%20Ornaments" in url and "Uncut" not in url)
+    params = urllib.parse.parse_qs(urllib.parse.urlparse(matched_url).query)
+    assert params["language"] == ["en-US"]
+    assert params["year"] == ["2005"]
+
+
 def test_enrich_with_tmdb_no_match_returns_original(env):
     name = "某电影.2020.mp4"
     baseline = classify(name, env.config, env.rules)
