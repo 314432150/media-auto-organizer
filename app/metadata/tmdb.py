@@ -297,23 +297,38 @@ def _candidate_queries(
 
     if result is not None:
         add(result.chinese_title)
-        add(result.english_title)
 
     normalized = normalize_text(name)
     stem = strip_known_extension(normalized, rules.video_extensions)
-    raw_candidates: list[str] = []
+    raw_han: list[str] = []
+    raw_english_words: list[str] = []
     for segment, _bracketed in tokenize_segments(stem):
         for match in _HAN_CANDIDATE_RE.finditer(segment):
-            raw_candidates.append(match.group(0))
-        en_tokens = _EN_CANDIDATE_RE.findall(segment)
-        if en_tokens:
-            raw_candidates.append(" ".join(en_tokens))
-    # 较长的候选片名更有可能是真实标题；限制查询数量避免过多 API 调用
-    raw_candidates.sort(key=lambda item: len(_title_key(item)), reverse=True)
-    for item in raw_candidates:
+            raw_han.append(match.group(0))
+        raw_english_words.extend(_EN_CANDIDATE_RE.findall(segment))
+
+    # 中文优先：结果中的错误中文候选失败后，尝试原始片段中的中文候选
+    for item in sorted(set(raw_han), key=lambda v: len(_title_key(v)), reverse=True):
         add(item)
-    # 限制单文件名最多 3 个查询候选，避免首次在线预览耗时过长
-    return candidates[:3]
+
+    if result is not None and result.english_title:
+        tokens = result.english_title.split()
+        # 逐个去掉尾部词，兼容“Uncut/Director's Cut”等未入词典的尾部噪声
+        for end in range(len(tokens), 0, -1):
+            add(" ".join(tokens[:end]))
+
+    # 英文原始 n-gram 兜底，用于清理前缀噪声（如 BluRay.The.Dreamers）
+    if 2 <= len(raw_english_words) <= 12:
+        ngrams: list[str] = []
+        for start in range(len(raw_english_words)):
+            for end in range(start + 2, len(raw_english_words) + 1):
+                ngrams.append(" ".join(raw_english_words[start:end]))
+        ngrams.sort(key=lambda v: (len(_title_key(v)), v), reverse=True)
+        for item in ngrams:
+            add(item)
+
+    # 限制单文件名最多 5 个候选，避免首次在线测试耗时过长
+    return candidates[:5]
 
 
 def _best_tmdb_match(
@@ -323,6 +338,7 @@ def _best_tmdb_match(
     exact_without_year: dict[int, tuple[TmdbMovie, str]] = {}
     for query in queries:
         movies = client.search_movie(query, year)
+        matched_exact = False
         for movie in movies:
             if year is not None and movie.release_year != year:
                 continue
@@ -337,6 +353,11 @@ def _best_tmdb_match(
             score = similarity + 0.5 + min(movie.popularity / 1000.0, 0.05)
             if best is None or score > best[0]:
                 best = (score, movie, query)
+            if similarity >= 0.999:
+                matched_exact = True
+        # 已有年份精确匹配且标题完全一致时无需继续消耗候选查询
+        if year is not None and matched_exact and best is not None:
+            break
     if year is None:
         if len(exact_without_year) == 1:
             movie, query = next(iter(exact_without_year.values()))
@@ -347,21 +368,37 @@ def _best_tmdb_match(
     return best[1], best[2]
 
 
-def _select_titles(movie: TmdbMovie, matched_query: str) -> tuple[Optional[str], Optional[str]]:
+def _select_titles(
+    movie: TmdbMovie, matched_query: str, existing_chinese: Optional[str]
+) -> tuple[Optional[str], Optional[str]]:
+    query = matched_query.strip()
+    query_has_han = bool(_HAN_RE.search(query))
+    query_has_latin = bool(_LATIN_RE.search(query))
     chinese: Optional[str] = None
     english: Optional[str] = None
-    query = matched_query.strip()
-    if _HAN_RE.search(query):
+
+    if query_has_han:
+        # 中文候选命中：保留文件名中的中文标题；英文名取 TMDB 原始/本地英文标题
         chinese = query
-    if _LATIN_RE.search(query) and not _HAN_RE.search(query):
+        for candidate in (movie.original_title, movie.title):
+            if candidate and _LATIN_RE.search(candidate) and not _HAN_RE.search(candidate):
+                english = candidate
+                break
+    elif query_has_latin:
+        # 纯英文文件名：保持英文命名，不把 TMDB 中文译名强行引入成中文片名
         english = query
-    for candidate in (movie.title, movie.original_title):
-        if not candidate:
-            continue
-        if chinese is None and _HAN_RE.search(candidate):
-            chinese = candidate
-        if english is None and _LATIN_RE.search(candidate) and not _HAN_RE.search(candidate):
-            english = candidate
+        if existing_chinese and _HAN_RE.search(existing_chinese):
+            if _title_similarity(existing_chinese, movie) >= 0.88:
+                chinese = existing_chinese
+    else:
+        for candidate in (movie.title, movie.original_title):
+            if candidate and _HAN_RE.search(candidate):
+                chinese = candidate
+                break
+        for candidate in (movie.original_title, movie.title):
+            if candidate and _LATIN_RE.search(candidate) and not _HAN_RE.search(candidate):
+                english = candidate
+                break
     return chinese, english
 
 
@@ -391,7 +428,8 @@ def enrich_with_tmdb(
     if match is None:
         return classification
     movie, matched_query = match
-    chinese, english = _select_titles(movie, matched_query)
+    existing_chinese = cat3_result.chinese_title if cat3_result is not None else None
+    chinese, english = _select_titles(movie, matched_query, existing_chinese)
     resolved_year = year if year is not None else movie.release_year
 
     def clean_title(title: Optional[str]) -> Optional[str]:

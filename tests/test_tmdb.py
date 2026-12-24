@@ -146,6 +146,30 @@ def test_enrich_with_tmdb_fixes_prefix_noise(env):
     assert any("TMDB 匹配" in item for item in enriched.result.evidence)
 
 
+def test_enrich_with_tmdb_drops_tail_noise_and_keeps_english(env):
+    name = "Silver.Ornaments.Uncut.2005.mp4"
+    baseline = classify(name, env.config, env.rules)
+    assert baseline.suggested_name == "Silver Ornaments Uncut (2005)"
+    queried: list[tuple[str, int | None]] = []
+
+    class StubClient:
+        settings = TmdbSettings(enabled=True, access_token="token")
+
+        def search_movie(self, query, year=None):
+            queried.append((query, year))
+            if query == "Silver Ornaments" and year == 2005:
+                # 模拟 zh-CN 返回中文标题 + 英文原名
+                return [TmdbMovie(456, "银饰", "Silver Ornaments", 2005)]
+            return []
+
+    enriched = enrich_with_tmdb(StubClient(), name, env.config, env.rules, baseline)
+    assert ("Silver Ornaments", 2005) in queried
+    assert enriched.suggested_name == "Silver Ornaments (2005)"
+    assert enriched.result.english_title == "Silver Ornaments"
+    assert enriched.result.chinese_title is None
+    assert enriched.decision.value == "AUTO_CANDIDATE"
+
+
 def test_enrich_with_tmdb_no_match_returns_original(env):
     name = "某电影.2020.mp4"
     baseline = classify(name, env.config, env.rules)
