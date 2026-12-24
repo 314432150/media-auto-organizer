@@ -202,7 +202,7 @@ def test_cat3_single_video_dir_classified_with_new_naming(env, clock):
     assert item["media_type"] == "CAT3"
     assert item["cleaned_title"] == "银饰 (2005)"
     assert item["chinese_title"] == "银饰"
-    assert item["english_title"] == "Silver Ornaments"
+    assert item["english_title"] == "Silver Ornaments Uncut"
     assert item["year"] == 2005
 
 

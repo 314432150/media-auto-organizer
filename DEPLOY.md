@@ -62,7 +62,7 @@
 - 凭据只放在宿主机 `/vol1/1000/docker/compose/media-organizer/.env` 的 `TMDB_ACCESS_TOKEN` 或 `TMDB_API_KEY`，由 Compose 通过环境变量注入容器；**不要写进仓库、`config.yaml` 或 WebUI**，日志与接口不会回显密钥。
 - 推荐填写 `TMDB_ACCESS_TOKEN`（v4 Read Access Token）；如果没有，填写 `TMDB_API_KEY`（v3 API Key）。两者都留空时功能完全关闭，仅使用离线识别。
 - 修改 `.env` 后执行 `docker compose up -d --force-recreate` 重建容器生效；WebUI「目录与说明」会显示 TMDB 状态（已启用 / 未配置，不显示密钥）。
-- 容器需要能访问 `https://api.themoviedb.org`。在扫描分析 / 预览中，CAT3 或未识别条目会尝试用 TMDB 搜索并匹配标题与年份；只有标题相似度达标且年份一致时才会用 TMDB 结果修正片名/年份（例如清理前缀噪声），证书失败、超时或未匹配时保留离线识别结果，不阻塞归档。
+- 容器需要能访问 `https://api.themoviedb.org`。在扫描分析 / 预览中，CAT3 或未识别条目会尝试用 TMDB 搜索并匹配标题与年份；只有标题相似度达标且年份一致时才会用 TMDB 结果修正片名/年份（例如清理前缀噪声），请求失败、超时或未匹配时保留离线结构识别结果，不阻塞归档。
 - 查询结果缓存在 SQLite `metadata_cache` 表（默认 30 天），避免重复请求；缓存天数可通过 `TMDB_CACHE_DAYS` 调整。
 
 ## 3. 首次部署
@@ -156,7 +156,7 @@ docker compose logs -f --tail=100
     - **识别与规则**（按功能领域分组，不再区分“基础规则/高级规则”；草稿修改后先预览、确认后才应用）：
       - 通用识别规则：自动归档置信度阈值 `auto_archive_threshold`（0.01–1.0）、视频扩展名 `video_extensions`、忽略的临时文件后缀 `ignore_extensions`
       - JAV 识别（带「启用 JAV 识别」开关，关闭时隐藏整块 JAV 设置并提示不参与识别）：`pattern` 正则、`suffix_markers`、`exclude_labels`、`domain_suffixes`、`reject_number_ranges`、JAV 置信度权重
-      - CAT3 识别（带「启用 CAT3 识别」开关，关闭时隐藏整块 CAT3 设置并提示不参与识别）：命名模板 `naming.cat3_chinese` / `naming.cat3_english`（必须含 `{title}`、`{year}`；当前仅支持这两个占位符，可自定义格式如 `{title} ({year})`、`{title} [{year}]`、`{year} - {title}`）、`year_min/year_max`、单一「噪声/标签词」列表 `cat3_noise_words`、CAT3 置信度权重。内置常见画质/字幕/语言/版本标签与标签正则、歧义标签、括号内标签、系列关键词/分隔符已内置在识别器代码中，从 `rules.yaml`、配置模型与高级规则 API 中彻底移除（`rules.cat3` 仅保留 `year_min`/`year_max`/`weights`）；`cat3_noise_words` 只需填写额外噪声词（站点名、特供版、特殊后缀等），会同时追加到标签与括号标签匹配集合
+      - CAT3 识别（带「启用 CAT3 识别」开关，关闭时隐藏整块 CAT3 设置并提示不参与识别）：命名模板 `naming.cat3_chinese` / `naming.cat3_english`（必须含 `{title}`、`{year}`；当前仅支持这两个占位符，可自定义格式如 `{title} ({year})`、`{title} [{year}]`、`{year} - {title}`）、`year_min/year_max`、单一「噪声/标签词」列表 `cat3_noise_words`、CAT3 置信度权重。常见画质/字幕/语言/版本标签、标签正则、歧义标签、括号内标签、系列关键词/分隔符等已从 `rules.yaml`、配置模型、高级规则 API 及识别器内置词表中彻底删除（`rules.cat3` 仅保留 `year_min`/`year_max`/`weights`）；识别器只保留年份边界、括号结构与续集数字等结构规则；`cat3_noise_words` 是唯一启用的额外噪声词列表（站点名、特供版、特殊后缀等），适用于独立片段与括号内容；疑难标题/年份可由可选 TMDB 辅助校正
       - 探测与伴随文件：FFprobe 超时 `ffprobe_timeout_seconds`、`ffprobe_executable`、`subtitle_extensions`、`image_extensions`、`nfo_extensions`、忽略目录名 `ignore_directories`（默认包含 `云盘缓存文件`，不递归进入，支持 `*` 通配符）
       - 权重默认以“权重预设”展示（默认（推荐） / 更严格（保守） / 更宽松（激进） / 自定义），并说明各档加减分缩放效果与适用场景；详细权重默认折叠，展开后可逐项“滑块 + 数值输入”微调，每项带中文说明与默认值。界面同时给出 JAV/CAT3 置信度计算公式。
       - 每张功能卡片（通用 / JAV / CAT3 / 探测与伴随文件）提供「恢复本组默认」：只把该组草稿字段填回 `rules.yaml` 默认值，仍不会自动保存，需「预览并应用」确认。

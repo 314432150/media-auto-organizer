@@ -1,11 +1,15 @@
-"""CAT3 标题识别：中文片名、英文片名、年份提取与清洗。
+"""CAT3 标题识别：结构提取中文片名、英文片名与年份。
 
 输出命名规则（目录名与视频文件基名共用）：
 - 有中文名：``中文片名 (年份)``
 - 无中文名且英文名可靠：``English Title (Year)``
 - 缺年份 / 年份有歧义 / 仅英文但存在未解决告警：不生成正式名称（None）
 
-识别器只做纯文本处理，不做任何文件系统操作。
+本模块不维护内置标签/噪声词典：年份之后统一视为元数据噪声；
+用户额外噪声词通过 ``rules.cat3.extra_noise_words`` 提供；
+TMDB 元数据辅助在分析层按需校正标题与年份。
+
+识别器只做纯文本处理，不做任何文件系统或网络操作。
 """
 
 from __future__ import annotations
@@ -27,143 +31,31 @@ _WORD_RE = re.compile(
     rf"{HAN_RUN_RE.pattern}(?:\d{{1,2}}(?![0-9]))?|[A-Za-z][A-Za-z0-9'&]*(?:-[A-Za-z0-9'&]+)*"
 )
 _YEAR_RE = re.compile(r"^\d{4}$")
-
-# 内置标签与结构规则：属于识别器默认知识，不再作为 rules.yaml / WebUI 配置项暴露。
-# 用户额外需要的站点名/特供版等噪声词统一通过运行时的“噪声/标签词”列表补充。
-_BUILTIN_RELEASE_TAGS: tuple[str, ...] = (
-    "2160p",
-    "1080p",
-    "1080i",
-    "720p",
-    "480p",
-    "BluRay",
-    "BDRip",
-    "BRRip",
-    "DVD",
-    "DVDRip",
-    "WEB-DL",
-    "WEBRip",
-    "HDTV",
-    "UNCUT",
-    "H264",
-    "H265",
-    "X264",
-    "X265",
-    "HEVC",
-    "AV1",
-    "AAC",
-    "AC3",
-    "DTS",
-    "10bit",
-    "CMCT",
-    "CHS",
-    "CHT",
-    "Japanese",
-    "Chinese",
-    "Mandarin",
-    "Cantonese",
-    "French",
-    "Korean",
-    "English",
-    "国语",
-    "粤语",
-    "中文字幕",
-    "完整未删节",
-)
-
-_BUILTIN_TAG_PATTERNS: tuple[str, ...] = (
-    r"^(?:hd|fhd|uhd)?(?:2160|1080|720|480)[pi]$",
-    r"^[xh]26[45]$",
-    r"^[0-9]{1,2}bit$",
-    r"^(?:bluray|bdrip|brrip|webrip|web-dl|hdtv|remux|dvdrip)$",
-)
-
-_BUILTIN_AMBIGUOUS_TAGS: tuple[str, ...] = (
-    "UNCUT",
-    "HD",
-    "UHD",
-    "HDR",
-    "Japanese",
-    "Chinese",
-    "Mandarin",
-    "Cantonese",
-    "French",
-    "Korean",
-    "English",
-)
-
-_BUILTIN_BRACKET_TAGS: tuple[str, ...] = (
-    "中文字幕",
-    "中文",
-    "中字",
-    "简繁字幕",
-    "双语字幕",
-    "完整未删节",
-    "未删减",
-    "完整版",
-    "无码",
-    "无修正",
-    "高清",
-    "蓝光",
-    "纯净版",
-)
-
-_BUILTIN_SERIES_KEYWORDS: tuple[str, ...] = (
-    "三部曲",
-    "二部曲",
-    "四部曲",
-    "系列",
-    "合集",
-    "全集",
-)
-
-_BUILTIN_SERIES_SEPARATORS: tuple[str, ...] = ("~",)
+_SERIES_SEPARATORS = ("~", "～")
 
 
 class _TagMatcher:
-    """基于内置规则 + 额外噪声词的标签匹配（整体匹配 + 词边界）。"""
+    """仅匹配用户额外噪声词；不再携带任何内置标签词典。"""
 
     def __init__(self, rules: Cat3Rules) -> None:
-        extra = tuple(getattr(rules, "extra_noise_words", ()) or ())
-        normalized_extra = [
-            normalize_text(tag).strip().lower() for tag in extra if normalize_text(tag).strip()
-        ]
         self._tags = {
             normalize_text(tag).strip().lower()
-            for tag in (*_BUILTIN_RELEASE_TAGS, *normalized_extra)
+            for tag in rules.extra_noise_words
+            if normalize_text(tag).strip()
         }
-        self._ambiguous = {
-            normalize_text(tag).strip().lower() for tag in _BUILTIN_AMBIGUOUS_TAGS
-        }
-        self._bracket = {
-            normalize_text(tag).strip().lower() for tag in _BUILTIN_BRACKET_TAGS
-        } | self._tags
-        self._patterns = [
-            re.compile(pattern, re.IGNORECASE) for pattern in _BUILTIN_TAG_PATTERNS
-        ]
-
-    def is_ambiguous(self, token: str) -> bool:
-        return normalize_text(token).strip().lower() in self._ambiguous
-
-    def _is_single(self, token: str) -> bool:
-        norm = normalize_text(token).strip().lower()
-        if not norm:
-            return False
-        if norm in self._tags:
-            return True
-        return any(pattern.fullmatch(norm) for pattern in self._patterns)
 
     def match_token(self, token: str) -> Optional[list[str]]:
         norm = normalize_text(token).strip()
         if not norm:
             return None
-        if self._is_single(norm):
-            return [norm.lower()]
+        lowered = norm.lower()
+        if lowered in self._tags:
+            return [lowered]
         parts = [part for part in re.split(r"[-/]", norm) if part]
-        if len(parts) > 1 and all(
-            self._is_single(part) and not self.is_ambiguous(part) for part in parts
-        ):
-            return [part.lower() for part in parts]
+        if len(parts) > 1:
+            lowered_parts = [part.lower() for part in parts]
+            if all(part in self._tags for part in lowered_parts):
+                return lowered_parts
         return None
 
     def match_words(self, text: str) -> Optional[list[str]]:
@@ -179,11 +71,6 @@ class _TagMatcher:
         return collected
 
     def is_bracket_tag(self, content: str) -> bool:
-        norm = normalize_text(content).strip().lower()
-        if not norm:
-            return False
-        if norm in self._bracket:
-            return True
         return self.match_token(content) is not None
 
 
@@ -201,6 +88,15 @@ def _extract_units(segment: str) -> list[tuple[str, str]]:
     for match in _WORD_RE.finditer(segment):
         piece = match.group(0)
         kind = "zh" if HAN_RUN_RE.match(piece) else "en"
+        if kind == "en":
+            # 避免把 1080p / 720p / 10bit 中的短尾缀误当英文片名；
+            # 同时保留紧邻续集数字后的英文标题（如 天蝎座之夜3ScorpioNights3）
+            if (
+                match.start() > 0
+                and segment[match.start() - 1].isdigit()
+                and len(piece) < 4
+            ):
+                continue
         units.append((kind, piece))
     return units
 
@@ -220,39 +116,42 @@ def recognize_cat3(name: str, rules: Rules) -> Cat3Recognition:
     release_tags: list[str] = []
     series_prefix_stripped = False
 
-    # 1. 系列前缀截断（如 `性愛三部曲~愛神` -> `愛神`）
+    # 1. 系列前缀结构处理：中文片段中出现 "~" 且两侧都有中文时保留右侧
     segments: list[tuple[str, bool]] = []
     for text, bracketed in raw_segments:
         new_text = text
-        for sep in _BUILTIN_SERIES_SEPARATORS:
-            if sep in new_text:
-                left, _, right = new_text.rpartition(sep)
-                right_clean = right.strip()
-                if right_clean and any(
-                    keyword in left for keyword in _BUILTIN_SERIES_KEYWORDS
-                ):
-                    warnings.append(f"已截断系列前缀: {left}{sep}")
-                    evidence.append(f"系列前缀: {left}{sep} -> 保留 {right_clean}")
-                    series_prefix_stripped = True
-                    new_text = right_clean
-                    break
+        for sep in _SERIES_SEPARATORS:
+            if sep not in new_text:
+                continue
+            left, _, right = new_text.rpartition(sep)
+            right_clean = right.strip()
+            if (
+                right_clean
+                and HAN_RUN_RE.search(left)
+                and HAN_RUN_RE.search(right_clean)
+            ):
+                warnings.append(f"已截断系列前缀: {left}{sep}")
+                evidence.append(f"系列前缀: {left}{sep} -> 保留 {right_clean}")
+                series_prefix_stripped = True
+                new_text = right_clean
+            break
         segments.append((new_text, bracketed))
 
-    # 2. 片段分类：标题 / 年份 / 括号标签
-    classified: list[tuple[str, str]] = []
+    # 2. 片段分类：标题 / 年份 / 用户额外噪声括号
+    classified: list[tuple[str, str, bool]] = []
     year_values: list[int] = []
     for text, bracketed in segments:
         if _is_year(text, cat3_rules):
-            classified.append(("year", text))
+            classified.append(("year", text, bracketed))
             year_values.append(int(text))
             continue
         if bracketed and matcher.is_bracket_tag(text):
-            tags = matcher.match_words(text) or [text.lower()]
+            tags = matcher.match_words(text) or [normalize_text(text).strip().lower()]
             release_tags.extend(tags)
-            evidence.append(f"括号标签: {text}")
-            classified.append(("tag", text))
+            evidence.append(f"括号噪声: {text}")
+            classified.append(("tag", text, bracketed))
             continue
-        classified.append(("title", text))
+        classified.append(("title", text, bracketed))
 
     # 3. 年份判定：唯一才采用，不猜年份
     distinct_years = sorted(set(year_values))
@@ -269,12 +168,12 @@ def recognize_cat3(name: str, rules: Rules) -> Cat3Recognition:
     else:
         year = distinct_years[0]
         year_index = max(
-            index for index, (kind, _) in enumerate(classified) if kind == "year"
+            index for index, (kind, _, _) in enumerate(classified) if kind == "year"
         )
         evidence.append(f"年份: {year}")
 
-    before_items: list[tuple[str, str]]
-    after_items: list[tuple[str, str]]
+    before_items: list[tuple[str, str, bool]]
+    after_items: list[tuple[str, str, bool]]
     if year is not None and year_index is not None:
         before_items = classified[:year_index]
         after_items = classified[year_index + 1 :]
@@ -282,47 +181,52 @@ def recognize_cat3(name: str, rules: Rules) -> Cat3Recognition:
         before_items = classified
         after_items = []
 
-    # 4. 年份之后的内容只允许是标签
-    unresolved_after: list[str] = []
-    for kind, text in after_items:
+    # 4. 年份之后的一切内容都是元数据/噪声，结构化忽略，无需词典覆盖
+    for kind, text, _bracketed in after_items:
         if kind == "tag":
             continue
         if kind == "year":
             evidence.append(f"忽略重复年份片段: {text}")
             continue
+        normalized_text = normalize_text(text).strip().lower()
+        if normalized_text:
+            release_tags.append(normalized_text)
+        evidence.append(f"忽略年份后内容: {text}")
+
+    # 5. 标题区域：仅按结构提取中英文单元，不依赖内置标签词表
+    has_plain_han = any(
+        kind == "title" and not bracketed and HAN_RUN_RE.search(text)
+        for kind, text, bracketed in before_items
+    )
+    units: list[tuple[str, str]] = []
+    for kind, text, bracketed in before_items:
+        if kind != "title":
+            continue
+        # 括号内中文且已有括号外中文标题时，优先保留括号外中文标题
+        if bracketed and has_plain_han and HAN_RUN_RE.search(text):
+            normalized_text = normalize_text(text).strip().lower()
+            if normalized_text:
+                release_tags.append(normalized_text)
+            evidence.append(f"忽略括号内噪声: {text}")
+            continue
         tags = matcher.match_words(text)
         if tags is not None:
             release_tags.extend(tags)
-            evidence.append(f"年份后标签: {text}")
-        else:
-            unresolved_after.append(text)
-
-    # 5. 标题区域：剥离硬标签，抽取中英文单元
-    units: list[tuple[str, str]] = []
-    for kind, text in before_items:
-        if kind != "title":
+            evidence.append(f"剥离噪声片段: {text}")
             continue
-        if not matcher.is_ambiguous(text):
-            tags = matcher.match_words(text)
-            if tags is not None:
-                release_tags.extend(tags)
-                evidence.append(f"剥离标签段: {text}")
-                continue
         segment_units = _extract_units(text)
         if not segment_units:
             warnings.append(f"无法解析的片段: {text}")
             continue
         units.extend(segment_units)
 
-    # 6. 中英文标题抽取与尾部标签剥离
+    # 6. 中英文标题抽取与额外噪声尾部剥离
     zh_pieces = [piece for kind, piece in units if kind == "zh"]
     en_tokens = [piece for kind, piece in units if kind == "en"]
 
     first_zh = next((index for index, (kind, _) in enumerate(units) if kind == "zh"), None)
     first_en = next((index for index, (kind, _) in enumerate(units) if kind == "en"), None)
-    order_reversed = (
-        first_zh is not None and first_en is not None and first_en < first_zh
-    )
+    order_reversed = first_zh is not None and first_en is not None and first_en < first_zh
     if order_reversed:
         warnings.append("中英文标题顺序异常（英文在前），已按中文优先输出")
         evidence.append("检测到英文标题早于中文标题出现")
@@ -333,35 +237,19 @@ def recognize_cat3(name: str, rules: Rules) -> Cat3Recognition:
         tags = matcher.match_token(last)
         if tags is None:
             break
-        if matcher.is_ambiguous(last) and len(en_tokens) <= 2:
-            warnings.append(f"疑似发行标签保留在片名中: {last}")
-            evidence.append(f"尾部词 {last!r} 可能属于片名，未剥离")
-            tag_retained_in_title = True
-            break
         if len(en_tokens) <= 1:
             warnings.append(f"片名仅剩标签词，未剥离: {last}")
             tag_retained_in_title = True
             break
         en_tokens.pop()
         release_tags.extend(tags)
-        evidence.append(f"剥离尾部标签: {last}")
+        evidence.append(f"剥离尾部噪声: {last}")
 
     chinese_title = "".join(zh_pieces).strip() or None
     english_title = " ".join(en_tokens).strip() or None
 
     if chinese_title is None and english_title is None:
         warnings.append("未识别出中文或英文片名")
-
-    # 年份之后的未知内容按“噪声后缀”宽容处理（记录证据但不阻塞自动归档）；
-    # 如果连片名都没识别出来，仍保留告警避免误归档。
-    if unresolved_after:
-        joined_suffix = ", ".join(unresolved_after)
-        if chinese_title or english_title:
-            evidence.append(f"忽略年份后未识别后缀: {joined_suffix}")
-            # 已按噪声后缀宽容处理，不再作为未解决告警扣分
-            unresolved_after = []
-        else:
-            warnings.append("年份之后存在无法识别的片段: " + joined_suffix)
 
     # 7. 文件名安全清理
     sanitized_changed = False
@@ -397,7 +285,7 @@ def recognize_cat3(name: str, rules: Rules) -> Cat3Recognition:
     if english_title is not None:
         evidence.append(f"英文片名: {english_title}")
 
-    # 8. 置信度：由证据累加/扣分，不统一赋高分
+    # 8. 置信度：由实际证据累加/扣分，不统一赋高分
     clean_structure = not warnings
     score = 0.0
     if chinese_title or english_title:
@@ -412,8 +300,6 @@ def recognize_cat3(name: str, rules: Rules) -> Cat3Recognition:
         score -= weights["series_prefix_penalty"]
     if year_ambiguous:
         score -= weights["multiple_year_penalty"]
-    if unresolved_after:
-        score -= weights["unresolved_after_year_penalty"]
     if tag_retained_in_title:
         score -= weights["tag_retained_in_title_penalty"]
     if order_reversed:

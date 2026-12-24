@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 
 import pytest
 
@@ -24,7 +25,7 @@ from app.recognizers.classifier import classify
         (
             "银饰[完整未删节]Silver.Ornaments.Uncut.2005",
             "银饰",
-            "Silver Ornaments",
+            "Silver Ornaments Uncut",
             2005,
             "银饰 (2005)",
         ),
@@ -152,17 +153,26 @@ def test_title_containing_release_keyword_is_not_cut(rules):
     assert result.cleaned_title == "Uncut Gems (2019)"
     assert result.warnings == []
 
-    # 发行关键词疑似属于片名且剥离后标题过短：保留并告警，不自动归档
+    # 无内置标签词典时不再猜测 Uncut 是否尾随标签：保留片名，交由 TMDB/预览校验
     result2 = recognize_cat3("The.Uncut.2008.1080p", rules)
     assert result2.english_title == "The Uncut"
-    assert result2.cleaned_title is None
-    assert any("疑似发行标签" in warning for warning in result2.warnings)
+    assert result2.cleaned_title == "The Uncut (2008)"
+    assert result2.warnings == []
 
 
-def test_trailing_release_tag_is_stripped(rules):
-    result = recognize_cat3("Silver.Ornaments.Uncut.2005", rules)
+def test_trailing_noise_word_stripped_only_when_configured(rules):
+    fallback = recognize_cat3("Silver.Ornaments.Uncut.2005", rules)
+    assert fallback.english_title == "Silver Ornaments Uncut"
+    assert fallback.year == 2005
+
+    augmented = replace(
+        rules,
+        cat3=replace(rules.cat3, extra_noise_words=("Uncut",)),
+    )
+    result = recognize_cat3("Silver.Ornaments.Uncut.2005", augmented)
     assert result.english_title == "Silver Ornaments"
     assert result.year == 2005
+    assert "uncut" in result.release_tags
     assert result.warnings == []
 
 
@@ -196,7 +206,7 @@ def test_unknown_suffix_after_year_is_tolerated_as_noise(rules, config):
     assert result.warnings == []
     assert result.cleaned_title == "Movie (2003)"
     assert result.confidence >= 0.85
-    assert any("忽略年份后未识别后缀" in item for item in result.evidence)
+    assert any("忽略年份后内容" in item for item in result.evidence)
     verdict = classify("Movie.2003.ExtraStuff", config, rules)
     assert verdict.decision is Decision.AUTO_CANDIDATE
 
@@ -211,7 +221,7 @@ def test_sequel_digit_and_noisy_suffix_tolerated(rules, config):
     assert result.warnings == []
     assert result.cleaned_title == "天蝎座之夜3 (2022)"
     assert result.confidence >= 0.85
-    assert any("忽略年份后未识别后缀" in item for item in result.evidence)
+    assert any("忽略年份后内容" in item for item in result.evidence)
     verdict = classify("天蝎座之夜3ScorpioNights3（2022）高清中字98堂特供版.mp4", config, rules)
     assert verdict.decision is Decision.AUTO_CANDIDATE
     assert verdict.suggested_name == "天蝎座之夜3 (2022)"
