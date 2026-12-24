@@ -18,6 +18,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 COPY config ./config
 
+# 不依赖宿主机 umask：确保非 root 用户可读应用与默认配置
+RUN chmod -R a+rX /app
+
 # 非 root 运行；与宿主机 appdata 目录属主保持一致（compose 中可通过 PUID/PGID 覆盖）
 USER 1000:1001
 

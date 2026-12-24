@@ -12,6 +12,7 @@ def test_dockerfile_best_practices():
     assert "FROM python:3.12-slim" in text
     assert "ffmpeg" in text
     assert "USER 1000:1001" in text
+    assert "chmod -R a+rX /app" in text
     assert "EXPOSE" not in text
     assert "privileged" not in text.lower()
     assert "app.main" in text
