@@ -464,6 +464,7 @@ def create_app(
             "username_rule": USERNAME_RULE_TEXT,
             "config_items": settings_items(database, config, rules),
             "advanced_rules": advanced_rules_snapshot(effective_rules),
+            "advanced_defaults": advanced_rules_snapshot(rules),
             "paths": paths,
             "rules_info": {
                 "container_file": "/app/config/rules.yaml",

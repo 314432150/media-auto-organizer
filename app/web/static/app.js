@@ -53,8 +53,7 @@
 
   const SETTINGS_TABS = [
     ['general', '运行与扫描'],
-    ['recognition', '识别与分类'],
-    ['advanced', '高级规则'],
+    ['recognition', '识别与规则'],
     ['account', '账号安全'],
     ['system', '目录与说明'],
   ];
@@ -378,6 +377,25 @@
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && state.modalOpen) closeModal();
     });
+    document.addEventListener('input', (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLInputElement)) return;
+      if (target.matches('input[data-weight-range]')) {
+        const number = target.closest('.weight-item')?.querySelector('input[data-adv-path]');
+        if (number) {
+          number.value = target.value;
+          const item = target.closest('.weight-item');
+          const def = item?.querySelector('.weight-default')?.textContent || '';
+          const defaultMatch = def.match(/[0-9.]+/);
+          if (item && defaultMatch) {
+            item.classList.toggle('is-overridden', Math.abs(Number(target.value) - Number(defaultMatch[0])) > 1e-9);
+          }
+        }
+      } else if (target.matches('input[data-adv-type="float"]')) {
+        const range = target.closest('.weight-item')?.querySelector('input[data-weight-range]');
+        if (range && target.value !== '') range.value = target.value;
+      }
+    });
   }
 
   function normalizePath(pathname) {
@@ -418,7 +436,8 @@
       state.itemStatus = ITEM_STATUS_OPTIONS.includes(status) ? status : 'ALL';
     }
     if (state.view === 'settings') {
-      const tab = (params.get('tab') || 'general').toLowerCase();
+      let tab = (params.get('tab') || 'general').toLowerCase();
+      if (tab === 'advanced') tab = 'recognition';
       state.settingsTab = SETTINGS_TABS.some(([value]) => value === tab) ? tab : 'general';
     }
   }
@@ -1006,102 +1025,89 @@
     </label>`;
   }
 
-  const JAV_WEIGHT_ENTRIES = [
-    ['base', '基础分'],
-    ['separator_hyphen', '连字符分隔'],
-    ['separator_underscore', '下划线分隔'],
-    ['separator_space', '空格分隔'],
-    ['separator_none', '无分隔'],
-    ['number_length_3_4', '数字长度 3-4'],
-    ['number_length_other', '其他数字长度'],
-    ['suffix_marker', '后缀标记'],
-    ['short_label_no_separator_penalty', '短标签无分隔扣分'],
-    ['domain_penalty', '域名后缀扣分'],
+  const JAV_WEIGHT_POSITIVE = [
+    ['base', '基础分', '命中候选番号时都会加上的基础分'],
+    ['separator_hyphen', '连字符分隔', '标签与数字之间是 "-" 时加分（标准番号格式）'],
+    ['separator_underscore', '下划线分隔', '标签与数字之间是 "_" 时加分'],
+    ['separator_space', '空格分隔', '标签与数字之间是空格时加分'],
+    ['separator_none', '无分隔符', '标签与数字直接相连时加分（可靠性通常最低）'],
+    ['number_length_3_4', '数字 3–4 位', '番号数字为 3 或 4 位时加分（常见番号）'],
+    ['number_length_other', '其他数字位数', '番号数字为其他位数时加分'],
+    ['suffix_marker', '带后缀标记', '带 UC / CH / C / U 等附加标记时加分'],
   ];
 
-  const CAT3_WEIGHT_ENTRIES = [
-    ['title_found', '识别到片名'],
-    ['both_titles_corroborated', '中英文互相印证'],
-    ['year_unique', '年份唯一'],
-    ['clean_structure', '结构清晰'],
-    ['series_prefix_penalty', '系列前缀扣分'],
-    ['multiple_year_penalty', '多个年份扣分'],
-    ['unresolved_after_year_penalty', '年份后未识别扣分'],
-    ['tag_retained_in_title_penalty', '标签残留片名扣分'],
-    ['title_order_penalty', '中英文顺序异常扣分'],
-    ['title_sanitized_penalty', '标题清洗扣分'],
+  const JAV_WEIGHT_NEGATIVE = [
+    ['short_label_no_separator_penalty', '短标签无分隔扣分', '两字母标签且无分隔符时扣分，降低误判概率'],
+    ['domain_penalty', '域名后缀扣分', '号码后紧跟 .vip/.com 等域名后缀时扣分，避免把网站名当前缀'],
   ];
 
-  function renderAdvText(label, path, value, options) {
-    const opts = options || {};
-    const help = opts.help ? `<small>${escapeHtml(opts.help)}</small>` : '';
-    return `<label class="field ${opts.full ? 'field-full' : ''}">
-      <span>${escapeHtml(label)}</span>
-      <input type="${opts.type === 'number' ? 'number' : 'text'}" ${opts.type === 'number' ? `inputmode="decimal" step="${opts.step || 'any'}" ${opts.min !== undefined ? `min="${attr(opts.min)}"` : ''} ${opts.max !== undefined ? `max="${attr(opts.max)}"` : ''}` : ''} autocomplete="off" spellcheck="false" data-adv-path="${attr(path)}" data-adv-type="${opts.type === 'number' ? (opts.integer ? 'int' : 'float') : 'text'}" value="${attr(value === undefined || value === null ? '' : value)}">
-      ${help}
-    </label>`;
-  }
+  const CAT3_WEIGHT_POSITIVE = [
+    ['title_found', '识别到片名', '识别出中文或英文片名时加分'],
+    ['both_titles_corroborated', '中英文互相印证', '中文片名与英文片名同时识别到时加分'],
+    ['year_unique', '年份唯一', '识别到唯一年份时加分'],
+    ['clean_structure', '结构清晰', '清洗过程没有未解决告警时加分'],
+  ];
 
-  function renderAdvTextarea(label, path, value, options) {
-    const opts = options || {};
-    const rows = opts.rows || 4;
-    const help = opts.help ? `<small>${escapeHtml(opts.help)}</small>` : '';
-    const mono = opts.mono === false ? '' : ' monospace';
-    return `<label class="field ${opts.full !== false ? 'field-full' : ''}">
-      <span>${escapeHtml(label)}</span>
-      <textarea rows="${rows}" class="mono${mono}" spellcheck="false" data-adv-path="${attr(path)}" data-adv-type="${opts.type || 'list'}">${escapeHtml(value || '')}</textarea>
-      ${help}
-    </label>`;
-  }
+  const CAT3_WEIGHT_NEGATIVE = [
+    ['series_prefix_penalty', '系列前缀扣分', '截断系列前缀（如"三部曲~"）时扣分'],
+    ['multiple_year_penalty', '多个年份扣分', '存在多个年份候选时扣分'],
+    ['unresolved_after_year_penalty', '年份后未识别扣分', '年份之后存在无法识别的片段时扣分'],
+    ['tag_retained_in_title_penalty', '标签残留片名扣分', '发行/语言标签残留在片名中时扣分'],
+    ['title_order_penalty', '中英文顺序异常扣分', '英文在中文前等顺序异常时扣分'],
+    ['title_sanitized_penalty', '标题清洗扣分', '标题因非法字符被清洗修改时扣分'],
+  ];
 
-  function renderAdvList(label, path, values, options) {
-    const opts = options || {};
-    return renderAdvTextarea(label, path, (values || []).join('\n'), {
-      rows: opts.rows || 4,
-      help: opts.help,
-      type: 'list',
-      full: opts.full,
-    });
-  }
-
-  function renderAdvRanges(label, path, ranges, options) {
-    const opts = options || {};
-    const text = (ranges || []).map((pair) => `${pair[0]}-${pair[1]}`).join('\n');
-    return renderAdvTextarea(label, path, text, {
-      rows: opts.rows || 3,
-      help: opts.help,
-      type: 'ranges',
-      full: opts.full,
-    });
-  }
-
-  function renderAdvWeights(group, weights, entries) {
-    const map = weights || {};
+  function renderAdvWeights(group, weights, defaults, entries) {
+    const current = weights || {};
+    const base = defaults || {};
     return `<div class="weights-grid">${entries
-      .map(
-        ([key, label]) => `<label class="field">
-          <span>${escapeHtml(label)}</span>
-          <input type="number" inputmode="decimal" step="0.01" min="0" data-adv-path="${attr(group)}.weights.${attr(key)}" data-adv-type="float" value="${attr(map[key] !== undefined ? map[key] : 0)}">
-        </label>`,
-      )
+      .map(([key, label, help]) => {
+        const value = current[key] !== undefined ? Number(current[key]) : 0;
+        const defaultValue = base[key] !== undefined ? Number(base[key]) : value;
+        const changed = Math.abs(value - defaultValue) > 1e-9;
+        const inputId = `weight-${group}-${key}`;
+        return `<div class="weight-item${changed ? ' is-overridden' : ''}">
+          <div class="weight-head">
+            <label for="${attr(inputId)}">${escapeHtml(label)}</label>
+            <span class="weight-default">默认 ${escapeHtml(defaultValue)}</span>
+          </div>
+          <div class="weight-control">
+            <input type="range" min="0" max="1" step="0.05" value="${attr(value)}" data-weight-range="${attr(group)}.weights.${attr(key)}" aria-label="${attr(label)} 权重滑块">
+            <input id="${attr(inputId)}" type="number" inputmode="decimal" step="0.01" min="0" max="1" data-adv-path="${attr(group)}.weights.${attr(key)}" data-adv-type="float" value="${attr(value)}">
+          </div>
+          <small>${escapeHtml(help)}</small>
+        </div>`;
+      })
       .join('')}</div>`;
   }
 
-  function renderAdvancedRules(advanced) {
+  function renderWeightSection(group, weights, defaults, positive, negative) {
+    return `<div class="weight-section">
+      <h4>加分项 <small>命中对应证据时增加置信度</small></h4>
+      ${renderAdvWeights(group, weights, defaults, positive)}
+      <h4>扣分项 <small>出现异常证据时减少置信度</small></h4>
+      ${renderAdvWeights(group, weights, defaults, negative)}
+    </div>`;
+  }
+
+  function renderAdvancedRules(advanced, defaults) {
     const adv = advanced || {};
+    const def = defaults || {};
     const naming = adv.naming || {};
     const jav = adv.jav || {};
     const cat3 = adv.cat3 || {};
     const scanRules = adv.scan || {};
+    const javDefaults = def.jav || {};
+    const cat3Defaults = def.cat3 || {};
     return `
       <details class="rule-group" open>
         <summary><span>命名模板</span><small>CAT3 目录与视频基名格式</small></summary>
         <div class="rule-group-body">
           <div class="form-grid two">
-            ${renderAdvText('中文命名模板', 'naming.cat3_chinese', naming.cat3_chinese, { help: '必须包含 {title} 与 {year}，例如 {title} ({year})' })}
-            ${renderAdvText('英文命名模板', 'naming.cat3_english', naming.cat3_english, { help: '必须包含 {title} 与 {year}，例如 {title} ({year})' })}
+            ${renderAdvText('中文命名模板', 'naming.cat3_chinese', naming.cat3_chinese, { help: '可用占位符：{title} 片名、{year} 年份（两者都必须出现）。示例：{title} ({year})、{title} [{year}]、{year} - {title}' })}
+            ${renderAdvText('英文命名模板', 'naming.cat3_english', naming.cat3_english, { help: '可用占位符同上；仅在无中文片名时使用。示例：{title} ({year})、{title} [{year}]' })}
           </div>
-          <p class="form-hint">实际目录名与视频基名使用模板结果，视频扩展名保持原格式。</p>
+          <p class="form-hint">当前仅支持 <code>{title}</code> 与 <code>{year}</code> 两个占位符；默认中英文模板均为 <code>{title} ({year})</code>。目录名与视频基名一致，视频扩展名自动保留。</p>
         </div>
       </details>
 
@@ -1118,8 +1124,11 @@
             ${renderAdvRanges('排除号段', 'jav.reject_number_ranges', jav.reject_number_ranges, { help: '每行 "最小-最大"，如 1900-2099，避免把年份当番号' })}
             <div></div>
           </div>
-          <h3 class="subhead" style="margin-top:16px">置信度权重</h3>
-          ${renderAdvWeights('jav', jav.weights, JAV_WEIGHT_ENTRIES)}
+          <div class="weight-section-head">
+            <h3 class="subhead">置信度权重</h3>
+            <p class="form-hint">JAV 置信度 = 基础分 + 分隔符加分 + 数字位数加分 + 后缀标记加分 − 短标签/域名扣分（结果限制在 0～1）。建议保持默认，只在与误判相关的证据上微调，并用「预览并应用」验证。</p>
+          </div>
+          ${renderWeightSection('jav', jav.weights, javDefaults.weights, JAV_WEIGHT_POSITIVE, JAV_WEIGHT_NEGATIVE)}
         </div>
       </details>
 
@@ -1139,8 +1148,11 @@
             ${renderAdvList('系列关键词', 'cat3.series_keywords', cat3.series_keywords, { help: '如 三部曲 / 系列 / 合集' })}
             ${renderAdvList('系列分隔符', 'cat3.series_separators', cat3.series_separators, { help: '如 ~，每行一个' })}
           </div>
-          <h3 class="subhead" style="margin-top:16px">置信度权重</h3>
-          ${renderAdvWeights('cat3', cat3.weights, CAT3_WEIGHT_ENTRIES)}
+          <div class="weight-section-head">
+            <h3 class="subhead">置信度权重</h3>
+            <p class="form-hint">CAT3 置信度 = 命中证据加分 − 异常证据扣分（结果限制在 0～1）；达到「自动归档置信度阈值」且无未解决告警才会自动归档，否则进入人工审核。</p>
+          </div>
+          ${renderWeightSection('cat3', cat3.weights, cat3Defaults.weights, CAT3_WEIGHT_POSITIVE, CAT3_WEIGHT_NEGATIVE)}
         </div>
       </details>
 
@@ -1275,7 +1287,8 @@
       configItems.forEach((item) => { configMap[item.key] = item; });
       const field = (key, extraClass) => (configMap[key] ? renderConfigSetting(configMap[key], extraClass) : '');
       const advancedRules = data.advanced_rules || {};
-      const advancedHtml = renderAdvancedRules(advancedRules);
+      const advancedDefaults = data.advanced_defaults || {};
+      const advancedHtml = renderAdvancedRules(advancedRules, advancedDefaults);
       const activeTab = SETTINGS_TABS.some(([value]) => value === state.settingsTab)
         ? state.settingsTab
         : 'general';
@@ -1369,8 +1382,8 @@
             <div class="card panel settings-section">
               <div class="section-head">
                 <div>
-                  <h2>识别与过滤列表</h2>
-                  <p class="hint">每行一项或逗号分隔；保存后下一次扫描/分析立即使用新规则。</p>
+                  <h2>基础识别规则</h2>
+                  <p class="hint">每行一项或逗号分隔；修改后统一通过下方「预览并应用」确认。</p>
                 </div>
               </div>
               <div class="form-grid two">
@@ -1382,21 +1395,21 @@
               </div>
             </div>
 
-            <p class="form-hint">修改后点击「预览并应用」，确认预览结果后才会写入运行时设置。</p>
+            <div class="settings-group-head">
+              <div>
+                <h2>高级规则</h2>
+                <p class="hint">命名模板、JAV/CAT3 正则与权重、FFprobe 与伴随文件扩展名。修改后与基础规则一起预览。</p>
+              </div>
+            </div>
+            <div class="settings-advanced-intro">
+              高级规则会直接影响所有新分析条目的识别与命名。修改后请先点击「预览并应用」，查看样本在当前规则与应用后规则下的分类差异，再确认保存；建议不要随意修改正则与权重。
+            </div>
+            ${advancedHtml}
+
+            <p class="form-hint">基础与高级规则会一起进入预览；确认前不会写入运行时设置。</p>
             <p class="form-error runtime-error" role="alert" hidden></p>
             <div class="settings-pane-actions">
               <button class="btn btn-outline btn-sm" type="button" data-runtime-reset>恢复基础默认</button>
-              <button class="btn btn-primary btn-sm" type="button" data-recognition-preview>预览并应用</button>
-            </div>
-          </section>
-
-          <section class="settings-pane" data-settings-pane="advanced" ${activeTab === 'advanced' ? '' : 'hidden'}>
-            <div class="settings-advanced-intro">
-              高级规则会直接影响所有新分析条目的识别与命名。修改后请先点击「预览并应用」，查看样本在当前规则与应用后规则下的分类差异，再确认保存。
-            </div>
-            ${advancedHtml}
-            <p class="form-error runtime-error" role="alert" hidden></p>
-            <div class="settings-pane-actions">
               <button class="btn btn-outline btn-sm" type="button" data-advanced-reset>恢复高级默认</button>
               <button class="btn btn-primary btn-sm" type="button" data-recognition-preview>预览并应用</button>
             </div>
@@ -1612,9 +1625,10 @@
           setRuntimeError('');
           let draft;
           try {
+            const recognitionPane = $('[data-settings-pane="recognition"]', container);
             draft = {
-              settings: collectRuntimeSettings($('[data-settings-pane="recognition"]', container)),
-              advanced_rules: collectAdvancedRules($('[data-settings-pane="advanced"]', container)),
+              settings: collectRuntimeSettings(recognitionPane),
+              advanced_rules: collectAdvancedRules(recognitionPane),
             };
           } catch (err) {
             setRuntimeError(err.message);

@@ -164,11 +164,15 @@ def test_static_ui_and_unauthenticated_access(env):
     assert "normalizeNext" in js.text
     assert "SETTINGS_TABS" in js.text
     assert "data-settings-tab" in js.text
+    assert "识别与规则" in js.text
     assert "renderAdvancedRules" in js.text
     assert "预览并应用" in js.text
+    assert "加分项" in js.text
+    assert "当前仅支持" in js.text
     assert ".settings-tabs" in css.text
     assert ".rule-group" in css.text
     assert ".preview-row" in css.text
+    assert ".weight-control" in css.text
     assert ".password-toggle" in css.text
     assert ".icon-eye-off" in css.text
 
@@ -591,6 +595,7 @@ def test_recognition_preview_and_advanced_rules_apply_reset(env):
     settings = client.get("/api/settings").json()
     advanced = settings["advanced_rules"]
     assert set(advanced) == {"naming", "jav", "cat3", "scan"}
+    assert settings["advanced_defaults"]["naming"]["cat3_chinese"] == env.rules.naming.cat3_chinese
     assert advanced["naming"]["cat3_chinese"] == env.rules.naming.cat3_chinese
     assert set(advanced["jav"]["weights"]) == set(env.rules.jav.weights)
 

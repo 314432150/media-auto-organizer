@@ -133,24 +133,25 @@ docker compose logs -f --tail=100
   - **总览**：各状态条目数量、待审核数量、当前是否 Dry Run。
   - **审核任务**：按状态筛选；查看任务原因、条目字段、文件列表、最近日志；编辑媒体类型/中英文片名/年份/JAV 番号/目标名称；通过（走与 CLI 相同的签名校验与安全归档流程，遵循当前运行模式）或拒绝。
   - **媒体条目**：按状态筛选查看所有条目及目标路径/错误信息。
-  - **设置**（按标签分为「运行与扫描 / 识别与分类 / 高级规则 / 账号安全 / 目录与说明」，当前标签写入 `/settings?tab=...`，刷新/回退保持）：
+  - **设置**（按标签分为「运行与扫描 / 识别与规则 / 账号安全 / 目录与说明」，当前标签写入 `/settings?tab=...`，刷新/回退保持；旧 `tab=advanced` 自动映射到「识别与规则」）：
     - 运行模式切换（Dry Run ↔ 正式运行）：需下载目录可写（`DOWNLOADS_MODE=rw`）；保存于 `runtime_settings`，重启后仍保留，并立即唤醒后台线程。
     - 扫描与探测参数（`runtime_settings` 持久化，保存后唤醒后台线程即时生效，重启仍保留）：
       - 扫描间隔 `scan_interval_seconds`（1–86400 秒）
       - 等待稳定 `scan_stable_seconds`（1–86400 秒）
       - FFprobe 超时 `ffprobe_timeout_seconds`（1–3600 秒）
       - 忽略隐藏文件/目录 `ignore_hidden`
-    - **识别与分类**（基础识别规则，草稿修改后先预览、确认后才应用）：
+    - **识别与规则 → 基础规则**（草稿修改后先预览、确认后才应用）：
       - 自动归档置信度阈值 `auto_archive_threshold`（0.01–1.0）
       - 启用 JAV 识别 `jav_enabled`；启用 CAT3 识别 `cat3_enabled`
       - 视频扩展名列表 `video_extensions`
       - 忽略的临时文件后缀列表 `ignore_extensions`
       - CAT3 发行/语言标签列表 `cat3_release_tags`
-    - **高级规则**（同样先预览后应用；`runtime_settings.advanced_rules` 持久化）：
-      - 命名模板：`naming.cat3_chinese`、`naming.cat3_english`（必须含 `{title}`、`{year}`）
+    - **识别与规则 → 高级规则**（与基础规则在同一标签内，一起预览后应用；`runtime_settings.advanced_rules` 持久化）：
+      - 命名模板：`naming.cat3_chinese`、`naming.cat3_english`（必须含 `{title}`、`{year}`；当前仅支持这两个占位符，可自定义格式如 `{title} ({year})`、`{title} [{year}]`、`{year} - {title}`）
       - JAV：`pattern` 正则、`suffix_markers`、`exclude_labels`、`domain_suffixes`、`reject_number_ranges`、`weights`
       - CAT3：`year_min/year_max`、`tag_patterns` 正则、`ambiguous_tags`、`bracket_tags`、`series_keywords`、`series_separators`、`weights`
       - 扫描与伴随文件：`ffprobe_executable`、`subtitle_extensions`、`image_extensions`、`nfo_extensions`
+      - 权重按“加分项/扣分项”分组展示，每项带中文说明、默认值与“滑块 + 数值输入”联动；界面给出 JAV/CAT3 置信度计算公式，建议默认即可，只针对误判证据微调。
       - 保存前必须通过服务端完整规则校验（正则编译、命名分组、权重键、年份范围、占位符等）；校验失败不会写入任何设置。
     - **预览与应用流程**：点击「预览并应用」→ 服务端用草稿规则对默认样本（内置示例 + 现有条目主视频文件名）分类并与当前有效规则对比，返回“当前 / 应用后”的媒体类型、建议名称、置信度、决策与告警；弹窗内可编辑测试文件名并“重新生成预览”；点击“确认应用设置”后才真正落库并唤醒后台线程。取消则不保存。
     - 恢复默认：「恢复基础默认」清除 scan/分类/基础列表运行时覆盖（不影响高级规则、运行模式和账号）；「恢复高级默认」只清除 `advanced_rules` 覆盖，回退到 `rules.yaml` 默认值。
