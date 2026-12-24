@@ -708,3 +708,65 @@ class Database:
                 "SELECT COUNT(*) AS total FROM review_tasks WHERE status = 'PENDING'"
             ).fetchone()
             return int(row["total"]) if row is not None else 0
+
+    # ------------------------------------------------------------ 运行时设置与 Web 认证
+
+    def get_setting(self, key: str) -> Optional[str]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT value FROM runtime_settings WHERE key = ?", (key,)
+            ).fetchone()
+            return str(row["value"]) if row is not None else None
+
+    def set_setting(self, key: str, value: str, now_iso: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO runtime_settings (key, value, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value = excluded.value, updated_at = excluded.updated_at
+                """,
+                (key, value, now_iso),
+            )
+            self._log(conn, None, "SETTING_CHANGE", now_iso, result=f"{key}={value}")
+
+    def get_web_auth(self) -> Optional[dict]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM web_auth WHERE id = 1").fetchone()
+            return dict(row) if row is not None else None
+
+    def ensure_web_auth(self, username: str, password_hash: str, now_iso: str) -> dict:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO web_auth
+                    (id, username, password_hash, session_version, updated_at)
+                VALUES (1, ?, ?, 1, ?)
+                """,
+                (username, password_hash, now_iso),
+            )
+            row = conn.execute("SELECT * FROM web_auth WHERE id = 1").fetchone()
+            return dict(row)
+
+    def update_web_password(self, password_hash: str, now_iso: str) -> dict:
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE web_auth
+                SET password_hash = ?, session_version = session_version + 1, updated_at = ?
+                WHERE id = 1
+                """,
+                (password_hash, now_iso),
+            )
+            if cursor.rowcount == 0:
+                raise KeyError("web_auth 尚未初始化")
+            row = conn.execute("SELECT * FROM web_auth WHERE id = 1").fetchone()
+            self._log(
+                conn,
+                None,
+                "WEB_PASSWORD_CHANGE",
+                now_iso,
+                result="会话版本已递增，旧会话失效",
+            )
+            return dict(row)

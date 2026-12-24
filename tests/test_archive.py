@@ -351,6 +351,31 @@ def test_missing_source_before_archive_marks_failed(env, clock):
     assert "源路径已不存在" in item["error_message"]
 
 
+def test_runtime_dry_run_override_controls_archive_engine(env, clock):
+    source = _write(env.download / "SSNI-378-UC.mp4", b"video-data")
+    _scan_to_classified(env, clock)
+
+    # config 为 dry_run=True，但数据库运行时覆盖为 false -> 真实归档
+    env.database.set_setting("dry_run", "false", "2026-01-01T00:00:00+00:00")
+    summary = _engine(env, clock, dry_run=True).archive_once()
+    assert summary.dry_run is False
+    assert summary.archived == 1
+    assert (env.jav / "SSNI-378" / "SSNI-378.mp4").is_file()
+    assert not source.exists()
+
+
+def test_runtime_dry_run_override_true_prevents_moves(env, clock):
+    source = _write(env.download / "SSNI-378-UC.mp4", b"video-data")
+    _scan_to_classified(env, clock)
+
+    env.database.set_setting("dry_run", "true", "2026-01-01T00:00:00+00:00")
+    summary = _engine(env, clock, dry_run=False).archive_once()
+    assert summary.dry_run is True
+    assert summary.dry_run_planned == 1
+    assert source.exists()
+    assert not (env.jav / "SSNI-378").exists()
+
+
 def test_cli_archive_dry_run_output(env, clock, capsys):
     source = _write(env.download / "SSNI-378-UC.mp4", b"video-data")
     _scan_to_classified(env, clock)

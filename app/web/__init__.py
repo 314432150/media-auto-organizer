@@ -36,6 +36,7 @@ from ..review import (
     reject_review_task,
 )
 from ..scanner import ScanError, Scanner
+from .security import MIN_PASSWORD_LENGTH, hash_password, verify_password
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 SESSION_COOKIE = "media_organizer_session"
@@ -105,13 +106,19 @@ def _sign(secret_key: str, payload: str) -> str:
 
 
 def create_session_token(
-    username: str, secret_key: str, *, now: Optional[float] = None, session_hours: int = 12
+    username: str,
+    secret_key: str,
+    *,
+    now: Optional[float] = None,
+    session_hours: int = 12,
+    version: int = 1,
 ) -> str:
     issued = time.time() if now is None else now
     payload_data = {
         "u": username,
         "exp": issued + session_hours * 3600,
         "n": secrets.token_hex(8),
+        "v": int(version),
     }
     raw = json.dumps(payload_data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     payload = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
@@ -119,7 +126,11 @@ def create_session_token(
 
 
 def verify_session_token(
-    token: Optional[str], secret_key: str, *, now: Optional[float] = None
+    token: Optional[str],
+    secret_key: str,
+    *,
+    now: Optional[float] = None,
+    expected_version: Optional[int] = None,
 ) -> Optional[str]:
     if not token or "." not in token:
         return None
@@ -138,6 +149,8 @@ def verify_session_token(
     username = data.get("u")
     expires = data.get("exp")
     if not isinstance(username, str) or not isinstance(expires, (int, float)):
+        return None
+    if expected_version is not None and data.get("v") != int(expected_version):
         return None
     current = time.time() if now is None else now
     if expires <= current:
@@ -166,6 +179,15 @@ class RejectRequest(BaseModel):
     reason: Optional[str] = None
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class DryRunRequest(BaseModel):
+    dry_run: bool
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -180,11 +202,24 @@ def create_app(
 ) -> FastAPI:
     web_settings = settings or load_web_settings_from_env()
     database.init_schema()
+    if database.get_web_auth() is None:
+        database.ensure_web_auth(
+            web_settings.username, hash_password(web_settings.password), _now_iso()
+        )
+
+    def effective_dry_run() -> bool:
+        override = database.get_setting("dry_run")
+        if override is None:
+            return bool(config.general.dry_run)
+        return override.strip().lower() not in ("false", "0", "no", "off")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         stop_event = threading.Event()
+        wake_event = threading.Event()
         worker_thread: Optional[threading.Thread] = None
+        app.state.stop_event = stop_event
+        app.state.wake_event = wake_event
         if start_worker:
             configure_logging(config.paths.logs)
             logger = get_logger()
@@ -203,17 +238,18 @@ def create_app(
                         logger.error("扫描错误: %s", exc)
                     except Exception:
                         logger.exception("后台扫描循环异常")
-                    stop_event.wait(interval)
+                    wake_event.wait(interval)
+                    wake_event.clear()
 
             worker_thread = threading.Thread(
                 target=worker, name="media-organizer-worker", daemon=True
             )
             worker_thread.start()
-        app.state.stop_event = stop_event
         try:
             yield
         finally:
             stop_event.set()
+            wake_event.set()
             if worker_thread is not None:
                 worker_thread.join(timeout=10)
 
@@ -229,29 +265,19 @@ def create_app(
     async def _review_error_handler(request: Request, exc: ReviewError) -> JSONResponse:
         return JSONResponse(status_code=400, content={"detail": str(exc)})
 
-    def current_user(request: Request) -> str:
-        token = request.cookies.get(SESSION_COOKIE)
-        username = verify_session_token(token, web_settings.secret_key)
-        if username is None:
-            raise HTTPException(status_code=401, detail="未登录或会话已过期")
-        return username
+    def current_auth() -> dict:
+        auth = database.get_web_auth()
+        if auth is None:
+            raise HTTPException(status_code=500, detail="Web 认证尚未初始化")
+        return auth
 
-    @app.get("/api/health")
-    def health() -> dict[str, str]:
-        return {"status": "ok"}
-
-    @app.post("/api/login")
-    def login(payload: LoginRequest) -> JSONResponse:
-        username_ok = hmac.compare_digest(payload.username, web_settings.username)
-        password_ok = hmac.compare_digest(payload.password, web_settings.password)
-        if not (username_ok and password_ok):
-            return JSONResponse(status_code=401, content={"detail": "用户名或密码错误"})
+    def set_session_cookie(response: JSONResponse, auth: dict) -> None:
         token = create_session_token(
-            web_settings.username,
+            auth["username"],
             web_settings.secret_key,
             session_hours=web_settings.session_hours,
+            version=int(auth["session_version"]),
         )
-        response = JSONResponse(content={"username": web_settings.username})
         response.set_cookie(
             key=SESSION_COOKIE,
             value=token,
@@ -261,6 +287,38 @@ def create_app(
             secure=web_settings.cookie_secure,
             path="/",
         )
+
+    def current_user(request: Request) -> str:
+        token = request.cookies.get(SESSION_COOKIE)
+        auth = database.get_web_auth()
+        if auth is None:
+            raise HTTPException(status_code=401, detail="未登录或会话已过期")
+        username = verify_session_token(
+            token,
+            web_settings.secret_key,
+            expected_version=int(auth["session_version"]),
+        )
+        if username is None or username != auth["username"]:
+            raise HTTPException(status_code=401, detail="未登录或会话已过期")
+        return username
+
+    @app.get("/api/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.post("/api/login")
+    def login(payload: LoginRequest) -> JSONResponse:
+        auth = database.get_web_auth()
+        username_ok = auth is not None and hmac.compare_digest(
+            payload.username, auth["username"]
+        )
+        password_ok = auth is not None and verify_password(
+            payload.password, auth["password_hash"]
+        )
+        if not (username_ok and password_ok):
+            return JSONResponse(status_code=401, content={"detail": "用户名或密码错误"})
+        response = JSONResponse(content={"username": auth["username"]})
+        set_session_cookie(response, auth)
         return response
 
     @app.post("/api/logout")
@@ -280,8 +338,65 @@ def create_app(
             "status_counts": counts,
             "total_items": sum(counts.values()),
             "pending_reviews": database.count_pending_reviews(),
-            "dry_run": config.general.dry_run,
+            "dry_run": effective_dry_run(),
         }
+
+    @app.get("/api/settings")
+    def get_settings(user: str = Depends(current_user)) -> dict[str, Any]:
+        auth = current_auth()
+        override_raw = database.get_setting("dry_run")
+        download_path = config.paths.download
+        return {
+            "username": auth["username"],
+            "dry_run": effective_dry_run(),
+            "config_dry_run": bool(config.general.dry_run),
+            "override": None
+            if override_raw is None
+            else override_raw.strip().lower() not in ("false", "0", "no", "off"),
+            "download_path": download_path,
+            "download_writable": os.access(download_path, os.W_OK),
+            "min_password_length": MIN_PASSWORD_LENGTH,
+        }
+
+    @app.post("/api/settings/dry-run")
+    def set_dry_run(
+        payload: DryRunRequest, request: Request, user: str = Depends(current_user)
+    ) -> dict[str, Any]:
+        if not payload.dry_run and not os.access(config.paths.download, os.W_OK):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"下载目录不可写（{config.paths.download}）："
+                    "请确认 .env 的 DOWNLOADS_MODE=rw 且目录已挂载，再重建容器后重试"
+                ),
+            )
+        database.set_setting("dry_run", "true" if payload.dry_run else "false", _now_iso())
+        wake_event = getattr(request.app.state, "wake_event", None)
+        if wake_event is not None:
+            wake_event.set()
+        return {
+            "dry_run": bool(payload.dry_run),
+            "download_writable": os.access(config.paths.download, os.W_OK),
+        }
+
+    @app.post("/api/account/password")
+    def change_password(
+        payload: ChangePasswordRequest, user: str = Depends(current_user)
+    ) -> JSONResponse:
+        auth = current_auth()
+        if not verify_password(payload.current_password, auth["password_hash"]):
+            raise HTTPException(status_code=400, detail="当前密码不正确")
+        if len(payload.new_password) < MIN_PASSWORD_LENGTH:
+            raise HTTPException(
+                status_code=400,
+                detail=f"新密码至少需要 {MIN_PASSWORD_LENGTH} 个字符",
+            )
+        if hmac.compare_digest(payload.new_password, payload.current_password):
+            raise HTTPException(status_code=400, detail="新密码不能与当前密码相同")
+        updated = database.update_web_password(hash_password(payload.new_password), _now_iso())
+        response = JSONResponse(content={"ok": True, "username": updated["username"]})
+        set_session_cookie(response, updated)
+        return response
 
     @app.get("/api/reviews")
     def reviews(status: str = "PENDING", user: str = Depends(current_user)) -> dict[str, Any]:

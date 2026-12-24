@@ -268,7 +268,7 @@
   }
 
   function switchView(view) {
-    if (!['overview', 'reviews', 'items'].includes(view)) return;
+    if (!['overview', 'reviews', 'items', 'settings'].includes(view)) return;
     state.view = view;
     $$('.nav-item').forEach((button) => {
       button.classList.toggle('is-active', button.dataset.view === view);
@@ -276,9 +276,11 @@
     byId('view-overview').hidden = view !== 'overview';
     byId('view-reviews').hidden = view !== 'reviews';
     byId('view-items').hidden = view !== 'items';
+    byId('view-settings').hidden = view !== 'settings';
     if (view === 'overview') setPageHeader('总览', '掌握归档与审核概览');
     if (view === 'reviews') setPageHeader('审核任务', '处理低置信度、冲突或缺失字段的条目');
     if (view === 'items') setPageHeader('媒体条目', '查看所有条目的当前状态');
+    if (view === 'settings') setPageHeader('设置', '运行模式与登录密码');
     loadCurrentView();
   }
 
@@ -299,6 +301,7 @@
     if (state.view === 'overview') return loadOverview();
     if (state.view === 'reviews') return loadReviews();
     if (state.view === 'items') return loadItems();
+    if (state.view === 'settings') return loadSettings();
   }
 
   async function loadOverview() {
@@ -372,7 +375,7 @@
             <h2>当前为 Dry Run 预览模式</h2>
             ${badge('不会移动文件', 'info')}
           </div>
-          <p class="muted" style="margin:0;font-size:13.5px">审核通过只会生成归档计划与 SHA-256 校验值；确认无误后请修改持久化配置 <code>general.dry_run: false</code> 与 <code>.env</code> 的 <code>DOWNLOADS_MODE=rw</code> 并重建容器。</p>
+          <p class="muted" style="margin:0;font-size:13.5px">审核通过只会生成归档计划与 SHA-256 校验值；确认无误后可在「设置」页切换为正式运行（也可以修改持久化配置 <code>general.dry_run: false</code> 与 <code>.env</code> 的 <code>DOWNLOADS_MODE=rw</code> 并重建容器）。</p>
         </div>` : ''}
 
         <div class="card panel">
@@ -770,6 +773,152 @@
     } catch (err) {
       if (err.status !== 401) {
         showEmpty(container, '媒体条目加载失败', err.message || '请稍后重试');
+      }
+    }
+  }
+
+  async function loadSettings() {
+    const container = byId('view-settings');
+    showLoading(container, '正在加载设置…');
+    try {
+      const data = await api('/api/settings');
+      updateDryRunPill(Boolean(data.dry_run));
+      const dryRun = Boolean(data.dry_run);
+      const writable = Boolean(data.download_writable);
+      const minLength = Number(data.min_password_length || 8);
+      const modeBadge = badge(dryRun ? 'Dry Run 演练' : '正式运行', dryRun ? 'info' : 'success');
+      const toggleLabel = dryRun ? '切换为正式运行' : '切回 Dry Run 演练';
+      const toggleClass = dryRun ? 'btn btn-primary' : 'btn btn-outline';
+      const toggleDisabled = dryRun && !writable ? 'disabled' : '';
+
+      container.innerHTML = `
+        <div class="settings-grid">
+          <div class="card panel">
+            <div class="section-head">
+              <div>
+                <h2>运行模式</h2>
+                <p class="hint">控制归档引擎是仅演练，还是真实移动/重命名媒体文件。</p>
+              </div>
+              ${modeBadge}
+            </div>
+            <div class="mode-banner">
+              ${dryRun
+                ? '当前为 <strong>Dry Run 演练</strong>：只生成目标路径与 SHA-256 计划，不移动任何文件。'
+                : '当前为 <strong>正式运行</strong>：新分类通过的条目（以及已有 DRY_RUN 条目）会真实归档移动。'}
+            </div>
+            <p class="settings-desc" style="margin-top:12px">
+              ${dryRun
+                ? '切换后会立即唤醒后台扫描线程，已有 DRY_RUN 条目也会在安全检查通过后开始真实归档。建议切换前先备份 appdata 与数据库。'
+                : '如需回到只演练不移动文件的状态，可随时切回 Dry Run；已归档的条目不会被回滚。'}
+            </p>
+            ${!writable ? `<p class="form-error">下载目录当前不可写（${escapeHtml(data.download_path)}），无法切换为正式运行。请确认 .env 的 DOWNLOADS_MODE=rw 且目录已挂载，再重建容器。</p>` : ''}
+            <div class="settings-actions">
+              <button id="toggle-mode-btn" class="${toggleClass}" type="button" ${toggleDisabled}>${escapeHtml(toggleLabel)}</button>
+            </div>
+          </div>
+
+          <div class="card panel">
+            <div class="section-head">
+              <div>
+                <h2>登录密码</h2>
+                <p class="hint">修改后旧会话立即失效，当前页面会自动更新会话。</p>
+              </div>
+              ${badge(data.username || state.user || 'admin', 'neutral')}
+            </div>
+            <form id="password-form" class="settings-form" novalidate>
+              <label class="field" for="pw-current"><span>当前密码</span>
+                <input id="pw-current" type="password" autocomplete="current-password" required>
+              </label>
+              <label class="field" for="pw-new"><span>新密码</span>
+                <input id="pw-new" type="password" autocomplete="new-password" minlength="${minLength}" required placeholder="至少 ${minLength} 个字符">
+              </label>
+              <label class="field" for="pw-confirm"><span>确认新密码</span>
+                <input id="pw-confirm" type="password" autocomplete="new-password" required>
+              </label>
+              <p id="password-error" class="form-error" role="alert" hidden></p>
+              <div class="settings-actions">
+                <button id="password-submit" class="btn btn-primary" type="submit">更新密码</button>
+              </div>
+              <p class="form-hint">密码使用 PBKDF2 哈希保存在 SQLite 中；修改成功后其他已登录设备会被要求重新登录。</p>
+            </form>
+          </div>
+        </div>
+      `;
+
+      const toggleButton = byId('toggle-mode-btn');
+      if (toggleButton) {
+        toggleButton.addEventListener('click', async () => {
+          const targetDryRun = !dryRun;
+          const confirmText = targetDryRun
+            ? '确认切回 Dry Run 演练模式？新分类条目将只生成计划，不再移动文件。'
+            : '确认切换为正式运行？后台会在安全检查通过后真实移动/重命名媒体文件，此操作不可自动撤销。\n\n建议先确认 Dry Run 结果并备份数据库。';
+          if (!window.confirm(confirmText)) return;
+          toggleButton.disabled = true;
+          toggleButton.textContent = '切换中…';
+          try {
+            await api('/api/settings/dry-run', {
+              method: 'POST',
+              body: { dry_run: targetDryRun },
+            });
+            toast(targetDryRun ? '已切回 Dry Run 演练模式' : '已切换为正式运行，后台将开始处理', 'success');
+            await refreshOverviewQuiet();
+            await loadSettings();
+          } catch (err) {
+            if (err.status !== 401) toast(err.message || '切换失败', 'error');
+            toggleButton.disabled = false;
+            toggleButton.textContent = toggleLabel;
+          }
+        });
+      }
+
+      const form = byId('password-form');
+      if (form) {
+        form.addEventListener('submit', async (event) => {
+          event.preventDefault();
+          const error = byId('password-error');
+          const button = byId('password-submit');
+          error.hidden = true;
+          const currentPassword = byId('pw-current').value;
+          const newPassword = byId('pw-new').value;
+          const confirmPassword = byId('pw-confirm').value;
+          if (!currentPassword || !newPassword) {
+            error.textContent = '请填写当前密码和新密码';
+            error.hidden = false;
+            return;
+          }
+          if (newPassword.length < minLength) {
+            error.textContent = `新密码至少需要 ${minLength} 个字符`;
+            error.hidden = false;
+            return;
+          }
+          if (newPassword !== confirmPassword) {
+            error.textContent = '两次输入的新密码不一致';
+            error.hidden = false;
+            return;
+          }
+          button.disabled = true;
+          button.textContent = '更新中…';
+          try {
+            await api('/api/account/password', {
+              method: 'POST',
+              body: { current_password: currentPassword, new_password: newPassword },
+            });
+            form.reset();
+            toast('登录密码已更新，其他会话已失效', 'success');
+          } catch (err) {
+            if (err.status !== 401) {
+              error.textContent = err.message || '密码修改失败';
+              error.hidden = false;
+            }
+          } finally {
+            button.disabled = false;
+            button.textContent = '更新密码';
+          }
+        });
+      }
+    } catch (err) {
+      if (err.status !== 401) {
+        showEmpty(container, '设置加载失败', err.message || '请稍后重试');
       }
     }
   }

@@ -280,3 +280,150 @@ def test_background_worker_runs_and_stops(env):
         assert item["status"] == ItemStatus.STABILIZING.value
     assert app.state.stop_event.is_set()
     assert (Path(env.config.paths.logs) / "organizer.log").exists()
+
+
+def test_settings_endpoint_and_password_change(env):
+    app = _make_app(env)
+    client_a = TestClient(app)
+    client_b = TestClient(app)
+    _login(client_a)
+    _login(client_b)
+
+    settings = client_a.get("/api/settings")
+    assert settings.status_code == 200
+    data = settings.json()
+    assert data["username"] == "admin"
+    assert data["dry_run"] is True
+    assert data["config_dry_run"] is True
+    assert data["download_writable"] is True
+    assert data["min_password_length"] == 8
+
+    bad_current = client_a.post(
+        "/api/account/password",
+        json={"current_password": "wrong", "new_password": "new-secret-123"},
+    )
+    assert bad_current.status_code == 400
+    assert "当前密码不正确" in bad_current.json()["detail"]
+
+    too_short = client_a.post(
+        "/api/account/password",
+        json={"current_password": "secret-pass", "new_password": "short"},
+    )
+    assert too_short.status_code == 400
+    assert "至少需要" in too_short.json()["detail"]
+
+    same_password = client_a.post(
+        "/api/account/password",
+        json={"current_password": "secret-pass", "new_password": "secret-pass"},
+    )
+    assert same_password.status_code == 400
+    assert "不能与当前密码相同" in same_password.json()["detail"]
+
+    changed = client_a.post(
+        "/api/account/password",
+        json={"current_password": "secret-pass", "new_password": "new-secret-123"},
+    )
+    assert changed.status_code == 200
+    assert changed.json()["ok"] is True
+    # 当前客户端拿到新会话 Cookie，仍然有效
+    assert client_a.get("/api/me").status_code == 200
+    # 其他已登录会话立即失效
+    assert client_b.get("/api/me").status_code == 401
+
+    # 密码以 PBKDF2 哈希存储，不保存明文
+    auth = env.database.get_web_auth()
+    assert auth["password_hash"].startswith("pbkdf2_sha256$")
+    assert "new-secret-123" not in auth["password_hash"]
+    assert "secret-pass" not in auth["password_hash"]
+    assert auth["session_version"] == 2
+
+    # 旧密码失效、新密码可登录
+    old_login = TestClient(app).post(
+        "/api/login", json={"username": "admin", "password": "secret-pass"}
+    )
+    assert old_login.status_code == 401
+    new_login = TestClient(app).post(
+        "/api/login", json={"username": "admin", "password": "new-secret-123"}
+    )
+    assert new_login.status_code == 200
+
+    # 重建应用后仍以数据库密码为准（环境变量只负责首次初始化）
+    app2 = _make_app(env)
+    client2 = TestClient(app2)
+    assert (
+        client2.post(
+            "/api/login", json={"username": "admin", "password": "secret-pass"}
+        ).status_code
+        == 401
+    )
+    assert (
+        client2.post(
+            "/api/login", json={"username": "admin", "password": "new-secret-123"}
+        ).status_code
+        == 200
+    )
+
+
+def test_toggle_dry_run_mode_override_and_approve_archives(env, clock):
+    item, task, _video = _prepare_review_item(env, clock)
+    app = _make_app(env)  # config.general.dry_run = True
+    client = TestClient(app)
+    _login(client)
+
+    assert client.get("/api/settings").json()["dry_run"] is True
+    assert client.get("/api/overview").json()["dry_run"] is True
+    assert client.patch(f"/api/reviews/{task['id']}", json={"year": 2006}).status_code == 200
+
+    toggle = client.post("/api/settings/dry-run", json={"dry_run": False})
+    assert toggle.status_code == 200
+    assert toggle.json()["dry_run"] is False
+    assert client.get("/api/overview").json()["dry_run"] is False
+    assert env.database.get_setting("dry_run") == "false"
+
+    # 即使 config 仍是 dry_run: true，运行时覆盖使审核通过后真实归档
+    approve = client.post(f"/api/reviews/{task['id']}/approve")
+    assert approve.status_code == 200
+    result = approve.json()
+    assert result["item_status"] == ItemStatus.ARCHIVED.value
+    assert result["summary"]["dry_run"] is False
+    assert result["summary"]["archived"] == 1
+    assert (env.cat3 / "愛神 (2006)" / "愛神 (2006).mp4").is_file()
+
+    # 重建应用后覆盖设置仍保留
+    app2 = _make_app(env)
+    client2 = TestClient(app2)
+    _login(client2)
+    assert client2.get("/api/settings").json()["dry_run"] is False
+
+    # 切回 Dry Run
+    back = client2.post("/api/settings/dry-run", json={"dry_run": True})
+    assert back.status_code == 200
+    assert back.json()["dry_run"] is True
+    assert client2.get("/api/overview").json()["dry_run"] is True
+
+
+def test_toggle_formal_mode_rejected_when_downloads_not_writable(env):
+    config = replace(
+        env.config,
+        paths=replace(env.config.paths, download=str(env.root / "missing-downloads")),
+    )
+    app = create_app(
+        config=config,
+        rules=env.rules,
+        database=env.database,
+        settings=WebSettings(
+            username="admin", password="secret-pass", secret_key="unit-test-secret-key"
+        ),
+    )
+    client = TestClient(app)
+    _login(client)
+
+    settings = client.get("/api/settings").json()
+    assert settings["download_writable"] is False
+    assert settings["dry_run"] is True
+
+    response = client.post("/api/settings/dry-run", json={"dry_run": False})
+    assert response.status_code == 400
+    assert "下载目录不可写" in response.json()["detail"]
+    assert env.database.get_setting("dry_run") is None
+    assert client.get("/api/overview").json()["dry_run"] is True

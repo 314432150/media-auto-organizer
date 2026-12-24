@@ -42,11 +42,11 @@
 | `DOWNLOADS_DIR` | `/vol2/1000/media/downloads` | 下载收件箱宿主机路径 |
 | `CAT3_DIR` | `/vol2/1000/media/CAT3` | CAT3 媒体库宿主机路径 |
 | `JAV_DIR` | `/vol2/1000/media/JAV` | JAV 媒体库宿主机路径 |
-| `DOWNLOADS_MODE` | `ro` | 下载目录挂载模式：预览/Dry Run 保持 `ro`；正式归档前改为 `rw` |
+| `DOWNLOADS_MODE` | `ro` | 下载目录挂载模式。需要从 WebUI 切换 Dry Run/正式运行时设为 `rw`（Dry Run 仍由 `dry_run` 控制不写文件） |
 | `WEBUI_BIND_ADDR` | `0.0.0.0` | WebUI 宿主机监听地址；反代场景可设 `127.0.0.1` |
 | `WEBUI_HOST_PORT` | `8080` | WebUI 宿主机端口（容器内固定 8080） |
 | `WEBUI_USERNAME` | `admin` | WebUI 登录用户名 |
-| `WEBUI_PASSWORD` | 必填 | WebUI 登录密码（首次部署已生成随机值，建议修改后重建容器） |
+| `WEBUI_PASSWORD` | 必填 | WebUI 初始密码：仅首次启动时用于初始化 SQLite 中的 PBKDF2 凭据；之后请在 WebUI「设置 → 登录密码」修改 |
 | `WEBUI_SECRET_KEY` | 可留空 | 会话 Cookie HMAC 密钥；留空时由用户名+密码派生 |
 | `WEBUI_SESSION_HOURS` | `12` | 登录会话有效期（小时） |
 | `WEBUI_COOKIE_SECURE` | `0` | 通过 HTTPS 反代访问时设为 `1`，Cookie 仅 HTTPS 发送 |
@@ -90,9 +90,16 @@ tail -n 50 /vol1/1000/docker/appdata/media-organizer/logs/organizer.log
 
 ## 4. Dry Run 与正式归档切换
 
-初始配置 `general.dry_run: true` + `.env` 中 `DOWNLOADS_MODE=ro`：只扫描、识别并写入计划路径与 SHA-256，**不移动文件**，条目状态为 `DRY_RUN`。
+初始配置 `general.dry_run: true`：只扫描、识别并写入计划路径与 SHA-256，**不移动文件**，条目状态为 `DRY_RUN`。
 
-确认 Dry Run 结果（`media_items`、`review_tasks`、日志）无误后切换到正式归档：
+### 方式 A：WebUI 设置页切换（推荐）
+
+1. 确认 `.env` 中 `DOWNLOADS_MODE=rw` 并已重建/启动容器（否则设置页会提示下载目录不可写并拒绝切换）。
+2. 登录 WebUI →「设置」→ 查看当前运行模式 → 点击「切换为正式运行」并确认。
+3. 切换结果保存在 SQLite `runtime_settings`（覆盖 `config.yaml` 的 `general.dry_run`），立即唤醒后台扫描线程；已有 `DRY_RUN` 条目会在安全检查通过后真实归档。
+4. 可随时点击「切回 Dry Run 演练」；已归档条目不回滚。
+
+### 方式 B：修改持久化配置并重建容器
 
 ```bash
 # 1) 编辑持久化配置，将 dry_run 改为 false
@@ -112,19 +119,24 @@ docker compose logs -f --tail=100
 
 注意：
 
+- 如果 WebUI 已写入运行时覆盖（`runtime_settings` 的 `dry_run`），它以覆盖值为准；执行 `DELETE FROM runtime_settings WHERE key='dry_run';` 可恢复以 `config.yaml` 为准。
 - 只改 `dry_run: false` 但下载目录仍是 `ro` 时，移动会失败并保留源文件、记录 `MOVE_ERROR`，条目停在 `ARCHIVING` 待恢复；恢复挂载后会自动续传或按校验结果处理。
-- 切回预览：`dry_run: true` 且 `DOWNLOADS_MODE=ro` 后 `docker compose up -d --force-recreate`。
+- 切回预览：WebUI 设置页切回，或 `dry_run: true` 后重启。
 - 正式归档前建议先做一次**备份**（见第 7 节）。
 
 ## 5. Web 审核界面
 
-- 访问地址：`http://<NAS_IP>:8080`（端口由 `.env` 的 `WEBUI_HOST_PORT` 控制）。
-- 登录凭据：`.env` 的 `WEBUI_USERNAME` / `WEBUI_PASSWORD`，首次部署已生成随机密码；修改 `.env` 后执行 `docker compose up -d --force-recreate` 生效。
-- 认证方式：服务端校验用户名/密码后签发 HMAC 签名的 HTTP-only Cookie（`SameSite=Lax`，默认 12 小时有效），所有 `/api/*`（除登录/健康检查）与页面操作均要求登录；`/api/logout` 退出。
+- 访问地址：`http://<NAS_IP>:8080`（端口由 `.env` 的 `WEBUI_HOST_PORT` 控制；本机当前部署为 `8090`）。
+- 初始凭据：`.env` 的 `WEBUI_USERNAME` / `WEBUI_PASSWORD`，仅在首次启动（`web_auth` 表为空）时初始化数据库凭据；之后修改 `.env` 不会覆盖已有密码，请登录后在 WebUI「设置 → 登录密码」修改。
+- 认证方式：密码以 PBKDF2-HMAC-SHA256（120000 次迭代 + 随机盐）保存于 SQLite `web_auth`；登录后签发带会话版本号的 HMAC 签名 HTTP-only Cookie（`SameSite=Lax`，默认 12 小时）。修改密码会递增会话版本，所有旧会话（包括其他设备）立即失效，当前页面自动换发新 Cookie。所有 `/api/*`（除登录/健康检查）均要求登录。
 - 功能：
   - **总览**：各状态条目数量、待审核数量、当前是否 Dry Run。
-  - **审核任务**：按状态筛选；查看任务原因、条目字段、文件列表、最近日志；编辑媒体类型/中英文片名/年份/JAV 番号/目标名称；通过（走与 CLI 相同的签名校验与安全归档流程，遵循 `general.dry_run`）或拒绝。
+  - **审核任务**：按状态筛选；查看任务原因、条目字段、文件列表、最近日志；编辑媒体类型/中英文片名/年份/JAV 番号/目标名称；通过（走与 CLI 相同的签名校验与安全归档流程，遵循当前运行模式）或拒绝。
   - **媒体条目**：按状态筛选查看所有条目及目标路径/错误信息。
+  - **设置**：
+    - 运行模式切换（Dry Run ↔ 正式运行）：需下载目录可写（`DOWNLOADS_MODE=rw`）；保存于 `runtime_settings`，重启后仍保留，并立即唤醒后台线程。
+    - 修改登录密码：校验当前密码、最小 8 位、不得与当前密码相同；成功后当前页保持登录，其他会话失效。
+- 忘记密码/重置：停止容器后删除 `web_auth` 表记录（例如 `docker compose run --rm --no-deps media-organizer python -c "import sqlite3; c=sqlite3.connect('/app/data/organizer.sqlite3'); c.execute('DELETE FROM web_auth'); c.commit()"`），重新启动即按 `.env` 的 `WEBUI_PASSWORD` 重新初始化。
 - 界面为响应式单页应用（桌面侧栏 + 移动端底部导航 / 底部抽屉），支持浅色/深色系统主题；所有静态资源内置（`/static/*`），不依赖外部 CDN。
 - 安全建议：仅内网使用；如需公网访问请放在 HTTPS 反向代理后，并设置 `WEBUI_COOKIE_SECURE=1`、把 `WEBUI_BIND_ADDR` 设为 `127.0.0.1`（或仅反代可达的地址）。基础认证不包含验证码/双因素，密码请使用随机强口令。
 

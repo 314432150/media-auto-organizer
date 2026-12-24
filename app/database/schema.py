@@ -167,6 +167,20 @@ CREATE TABLE IF NOT EXISTS operation_logs (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS runtime_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS web_auth (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    username TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    session_version INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_media_items_status ON media_items(status);
 CREATE INDEX IF NOT EXISTS idx_media_files_item ON media_files(media_item_id);
 CREATE INDEX IF NOT EXISTS idx_review_tasks_item ON review_tasks(media_item_id);

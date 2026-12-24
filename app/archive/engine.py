@@ -85,15 +85,22 @@ class ArchiveEngine:
 
     # ------------------------------------------------------------ 入口
 
+    def _effective_dry_run(self) -> bool:
+        override = self._db.get_setting("dry_run")
+        if override is None:
+            return bool(self._config.general.dry_run)
+        return override.strip().lower() not in ("false", "0", "no", "off")
+
     def archive_once(self) -> ArchiveSummary:
         now_iso = _to_iso(float(self._clock()))
-        summary = ArchiveSummary(dry_run=self._config.general.dry_run)
+        dry_run = self._effective_dry_run()
+        summary = ArchiveSummary(dry_run=dry_run)
 
         summary.recovered = self._recover_archiving(now_iso, summary)
 
         statuses = (
             [ItemStatus.CLASSIFIED]
-            if self._config.general.dry_run
+            if dry_run
             else [ItemStatus.CLASSIFIED, ItemStatus.DRY_RUN]
         )
         for item in self._db.list_items_by_statuses(statuses):
@@ -104,13 +111,14 @@ class ArchiveEngine:
         """只处理指定条目的归档/Dry Run（用于人工审核通过后的安全归档）。"""
 
         now_iso = _to_iso(float(self._clock()))
-        summary = ArchiveSummary(dry_run=self._config.general.dry_run)
+        dry_run = self._effective_dry_run()
+        summary = ArchiveSummary(dry_run=dry_run)
         item = self._db.get_item(item_id)
         if item is None:
             return summary
         allowed = (
             {ItemStatus.CLASSIFIED}
-            if self._config.general.dry_run
+            if dry_run
             else {ItemStatus.CLASSIFIED, ItemStatus.DRY_RUN}
         )
         if ItemStatus(item["status"]) not in allowed:
@@ -255,7 +263,7 @@ class ArchiveEngine:
         target_folder_field = str(plans[0].target_folder) if len(plans) == 1 else None
 
         # 5. Dry Run：只记录计划与哈希，不移动任何文件
-        if self._config.general.dry_run:
+        if self._effective_dry_run():
             db.store_planned_archive(
                 item_id,
                 ItemStatus.DRY_RUN,
