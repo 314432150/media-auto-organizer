@@ -175,6 +175,8 @@ def test_static_ui_and_unauthenticated_access(env):
     assert "weight-preset" in js.text
     assert "快捷测试" not in js.text
     assert "quick-test-name" in js.text
+    assert "QUICK_TEST_DEBOUNCE_MS" in js.text
+    assert "AbortController" in js.text
     assert "data-reset-group" in js.text
     assert "dual-disabled-warning" in js.text
     assert ".settings-tabs" in css.text

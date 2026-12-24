@@ -202,6 +202,12 @@
       opts.body = JSON.stringify(opts.body);
     }
     const response = await fetch(path, opts).catch((err) => {
+      if (err && err.name === 'AbortError') {
+        const error = new Error('请求已取消');
+        error.name = 'AbortError';
+        error.status = 0;
+        throw error;
+      }
       const error = new Error('无法连接服务，请确认容器运行正常或检查网络后重试');
       error.status = 0;
       error.cause = err;
@@ -1580,7 +1586,7 @@
               <div class="section-head">
                 <div>
                   <h2>快速测试文件名</h2>
-                  <p class="hint">输入一个文件名，立即查看当前草稿规则下的识别结果；仅本地草稿预览，不保存设置。</p>
+                  <p class="hint">输入文件名后自动识别（约 0.4 秒防抖）；也可点击「测试识别」或按 Enter 立即测试。仅本地草稿预览，不保存设置。</p>
                 </div>
               </div>
               <div class="quick-test-row">
@@ -1975,10 +1981,49 @@
       const quickTestBtn = byId('quick-test-btn');
       const quickTestInput = byId('quick-test-name');
       const quickTestResult = byId('quick-test-result');
-      const runQuickTest = async () => {
+      const QUICK_TEST_DEBOUNCE_MS = 400;
+      let quickTestTimer = null;
+      let quickTestController = null;
+      let lastQuickTestQuery = '';
+
+      const renderQuickTestResult = (row) => {
+        quickTestResult.innerHTML = `<div class="preview-row ${row.changed ? 'is-changed' : ''}">
+          <div class="preview-row-head">
+            <span class="preview-name">${escapeHtml(row.name)}</span>
+            ${row.changed ? badge('与当前规则不同', 'warning') : badge('与当前规则一致', 'neutral')}
+          </div>
+          <div class="preview-side">
+            <span class="preview-tag">草稿规则识别结果</span>
+            ${previewResultHtml(row.after)}
+          </div>
+        </div>`;
+        quickTestResult.hidden = false;
+      };
+
+      const clearQuickTest = () => {
+        if (quickTestTimer) {
+          clearTimeout(quickTestTimer);
+          quickTestTimer = null;
+        }
+        if (quickTestController) {
+          quickTestController.abort();
+          quickTestController = null;
+        }
+        lastQuickTestQuery = '';
+        quickTestResult.hidden = true;
+        quickTestResult.innerHTML = '';
+        quickTestBtn.disabled = false;
+        quickTestBtn.textContent = '测试识别';
+      };
+
+      const executeQuickTest = async (force) => {
+        if (!document.body.contains(quickTestInput)) return;
         const name = quickTestInput.value.trim();
         if (!name) {
-          toast('请输入要测试的文件名', 'error');
+          clearQuickTest();
+          return;
+        }
+        if (!force && name === lastQuickTestQuery && !quickTestResult.hidden) {
           return;
         }
         let draft;
@@ -1992,9 +2037,12 @@
           toast(err.message, 'error');
           return;
         }
+        if (quickTestController) quickTestController.abort();
+        const controller = new AbortController();
+        quickTestController = controller;
+        lastQuickTestQuery = name;
         quickTestBtn.disabled = true;
         quickTestBtn.textContent = '测试中…';
-        quickTestResult.hidden = true;
         try {
           const preview = await api('/api/settings/recognition/preview', {
             method: 'POST',
@@ -2003,35 +2051,72 @@
               advanced_rules: draft.advanced_rules,
               samples: [name],
             },
+            signal: controller.signal,
           });
+          if (controller.signal.aborted) return;
           const row = (preview.comparison || [])[0];
           if (!row) throw new Error('没有返回预览结果');
-          quickTestResult.innerHTML = `<div class="preview-row ${row.changed ? 'is-changed' : ''}">
-            <div class="preview-row-head">
-              <span class="preview-name">${escapeHtml(row.name)}</span>
-              ${row.changed ? badge('与当前规则不同', 'warning') : badge('与当前规则一致', 'neutral')}
-            </div>
-            <div class="preview-side">
-              <span class="preview-tag">草稿规则识别结果</span>
-              ${previewResultHtml(row.after)}
-            </div>
-          </div>`;
+          renderQuickTestResult(row);
         } catch (err) {
+          if (err.name === 'AbortError' || controller.signal.aborted) return;
+          lastQuickTestQuery = '';
           if (err.status !== 401) {
             quickTestResult.innerHTML = `<p class="form-error">${escapeHtml(err.message || '测试失败')}</p>`;
+            quickTestResult.hidden = false;
           }
         } finally {
-          quickTestResult.hidden = false;
-          quickTestBtn.disabled = false;
-          quickTestBtn.textContent = '测试识别';
+          if (quickTestController === controller) {
+            quickTestController = null;
+            quickTestBtn.disabled = false;
+            quickTestBtn.textContent = '测试识别';
+          }
         }
       };
+
       if (quickTestBtn) {
-        quickTestBtn.addEventListener('click', runQuickTest);
+        quickTestBtn.addEventListener('click', () => {
+          if (quickTestTimer) {
+            clearTimeout(quickTestTimer);
+            quickTestTimer = null;
+          }
+          if (!quickTestInput.value.trim()) {
+            toast('请输入要测试的文件名', 'error');
+            return;
+          }
+          executeQuickTest(true);
+        });
+        quickTestInput.addEventListener('input', () => {
+          if (quickTestTimer) {
+            clearTimeout(quickTestTimer);
+            quickTestTimer = null;
+          }
+          if (quickTestController) {
+            quickTestController.abort();
+            quickTestController = null;
+            quickTestBtn.disabled = false;
+            quickTestBtn.textContent = '测试识别';
+          }
+          if (!quickTestInput.value.trim()) {
+            clearQuickTest();
+            return;
+          }
+          quickTestTimer = setTimeout(() => {
+            quickTestTimer = null;
+            executeQuickTest(false);
+          }, QUICK_TEST_DEBOUNCE_MS);
+        });
         quickTestInput.addEventListener('keydown', (event) => {
           if (event.key === 'Enter') {
             event.preventDefault();
-            runQuickTest();
+            if (quickTestTimer) {
+              clearTimeout(quickTestTimer);
+              quickTestTimer = null;
+            }
+            if (!quickTestInput.value.trim()) {
+              toast('请输入要测试的文件名', 'error');
+              return;
+            }
+            executeQuickTest(true);
           }
         });
       }
