@@ -1396,6 +1396,7 @@
       const configItems = Array.isArray(data.config_items) ? data.config_items : [];
       const pathsInfo = Array.isArray(data.paths) ? data.paths : [];
       const rulesInfo = data.rules_info || {};
+      const tmdbInfo = data.tmdb || {};
       const configMap = {};
       configItems.forEach((item) => { configMap[item.key] = item; });
       const field = (key, extraClass) => (configMap[key] ? renderConfigSetting(configMap[key], extraClass) : '');
@@ -1737,6 +1738,13 @@
                   <div class="path-value"><code>${escapeHtml(rulesInfo.host_file || '')}</code></div>
                   <div class="path-status">${badge('基础默认', 'neutral')}</div>
                 </div>
+              </div>
+              <div class="review-reason" style="margin-top:12px">
+                <strong>TMDB 元数据辅助：</strong>
+                ${badge(tmdbInfo.enabled ? '已启用' : (tmdbInfo.configured ? '已配置但未启用' : '未配置'), tmdbInfo.enabled ? 'success' : 'neutral')}
+                ${tmdbInfo.enabled
+                  ? `匹配语言 ${escapeHtml(tmdbInfo.language || 'zh-CN')}；仅在需要时辅助 CAT3 标题/年份识别，结果会缓存。`
+                  : '凭据只通过宿主机 .env 配置：填写 TMDB_ACCESS_TOKEN（优先）或 TMDB_API_KEY，然后重建容器；不需要写入 WebUI 或 config.yaml。'}
               </div>
             </div>
           </section>

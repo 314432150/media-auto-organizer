@@ -50,6 +50,20 @@
 | `WEBUI_SECRET_KEY` | 可留空 | 会话 Cookie HMAC 密钥；留空时由用户名+密码派生 |
 | `WEBUI_SESSION_HOURS` | `12` | 登录会话有效期（小时） |
 | `WEBUI_COOKIE_SECURE` | `0` | 通过 HTTPS 反代访问时设为 `1`，Cookie 仅 HTTPS 发送 |
+| `TMDB_ACCESS_TOKEN` | 空 | TMDB v4 Read Access Token，优先使用；与 `TMDB_API_KEY` 至少填一个即可启用元数据辅助 |
+| `TMDB_API_KEY` | 空 | TMDB v3 API Key，备选（未填 Access Token 时使用） |
+| `TMDB_LANGUAGE` | `zh-CN` | TMDB 标题匹配语言 |
+| `TMDB_TIMEOUT_SECONDS` | `10` | TMDB 请求超时（1–60 秒） |
+| `TMDB_CACHE_DAYS` | `30` | TMDB 查询结果 SQLite 缓存天数（0 表示不缓存） |
+| `TMDB_ENABLED` | `auto` | `auto` 时只要填写 Token/Key 就启用；设为 `0`/`false` 可显式关闭 |
+
+### TMDB 元数据辅助（可选）
+
+- 凭据只放在宿主机 `/vol1/1000/docker/compose/media-organizer/.env` 的 `TMDB_ACCESS_TOKEN` 或 `TMDB_API_KEY`，由 Compose 通过环境变量注入容器；**不要写进仓库、`config.yaml` 或 WebUI**，日志与接口不会回显密钥。
+- 推荐填写 `TMDB_ACCESS_TOKEN`（v4 Read Access Token）；如果没有，填写 `TMDB_API_KEY`（v3 API Key）。两者都留空时功能完全关闭，仅使用离线识别。
+- 修改 `.env` 后执行 `docker compose up -d --force-recreate` 重建容器生效；WebUI「目录与说明」会显示 TMDB 状态（已启用 / 未配置，不显示密钥）。
+- 容器需要能访问 `https://api.themoviedb.org`。在扫描分析 / 预览中，CAT3 或未识别条目会尝试用 TMDB 搜索并匹配标题与年份；只有标题相似度达标且年份一致时才会用 TMDB 结果修正片名/年份（例如清理前缀噪声），证书失败、超时或未匹配时保留离线识别结果，不阻塞归档。
+- 查询结果缓存在 SQLite `metadata_cache` 表（默认 30 天），避免重复请求；缓存天数可通过 `TMDB_CACHE_DAYS` 调整。
 
 ## 3. 首次部署
 

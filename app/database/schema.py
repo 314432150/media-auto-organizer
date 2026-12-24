@@ -181,6 +181,12 @@ CREATE TABLE IF NOT EXISTS web_auth (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS metadata_cache (
+    cache_key TEXT PRIMARY KEY,
+    payload TEXT NOT NULL,
+    fetched_at REAL NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_media_items_status ON media_items(status);
 CREATE INDEX IF NOT EXISTS idx_media_files_item ON media_files(media_item_id);
 CREATE INDEX IF NOT EXISTS idx_review_tasks_item ON review_tasks(media_item_id);

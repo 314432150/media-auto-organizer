@@ -8,7 +8,13 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from ..config import AppConfig, Rules
+from ..database import Database
 from ..database.repository import AnalysisFileRecord
+from ..metadata.tmdb import (
+    TmdbClient,
+    enrich_with_tmdb,
+    load_tmdb_settings_from_env,
+)
 from ..models import ClassificationResult, Decision, MediaType
 from ..recognizers.classifier import classify
 from ..utils.files import (
@@ -60,11 +66,30 @@ class Analyzer:
         config: AppConfig,
         rules: Rules,
         probe: Optional[ProbeFn] = None,
+        *,
+        database: Optional[Database] = None,
+        tmdb_client: Optional[TmdbClient] = None,
     ) -> None:
         self._config = config
         self._rules = rules
         self._custom_probe = probe is not None
         self._probe = probe
+        self._tmdb_client = tmdb_client
+        if self._tmdb_client is None and database is not None:
+            tmdb_settings = load_tmdb_settings_from_env()
+            if tmdb_settings.enabled and tmdb_settings.configured:
+                self._tmdb_client = TmdbClient(tmdb_settings, database)
+
+    def _classify_name(self, name: str, config: AppConfig, rules: Rules) -> ClassificationResult:
+        result = classify(name, config, rules)
+        if self._tmdb_client is None:
+            return result
+        if result.media_type not in (MediaType.CAT3, MediaType.UNKNOWN):
+            return result
+        try:
+            return enrich_with_tmdb(self._tmdb_client, name, config, rules, result)
+        except Exception:
+            return result
 
     def _probe_fn(self, rules: Rules) -> ProbeFn:
         if self._custom_probe and self._probe is not None:
@@ -161,7 +186,7 @@ class Analyzer:
             )
 
         classifications = [
-            classify(Path(snapshot.path).name, active_config, active_rules)
+            self._classify_name(Path(snapshot.path).name, active_config, active_rules)
             for snapshot in valid
         ]
 

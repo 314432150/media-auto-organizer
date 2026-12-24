@@ -1,0 +1,185 @@
+"""TMDB 元数据辅助测试：凭据、请求、缓存与 CAT3 校正（全部使用本地 mock）。"""
+
+from __future__ import annotations
+
+import json
+import urllib.parse
+from dataclasses import dataclass
+
+from app.analyzer import Analyzer, ProbeResult
+from app.metadata.tmdb import (
+    TmdbClient,
+    TmdbMovie,
+    TmdbSettings,
+    enrich_with_tmdb,
+    load_tmdb_settings_from_env,
+)
+from app.recognizers.classifier import classify
+
+
+class FakeResponse:
+    def __init__(self, payload: dict) -> None:
+        self._raw = json.dumps(payload).encode("utf-8")
+
+    def read(self) -> bytes:
+        return self._raw
+
+    def close(self) -> None:
+        return None
+
+
+def _response(title="天蝎座之夜3", original_title="Scorpio Nights 3", year=2022):
+    return {
+        "results": [
+            {
+                "id": 123,
+                "title": title,
+                "original_title": original_title,
+                "release_date": f"{year}-05-01",
+                "popularity": 12.5,
+                "vote_count": 88,
+                "original_language": "zh",
+            }
+        ]
+    }
+
+
+def _probe_ok(path):
+    return ProbeResult(True, "h264", None)
+
+
+def test_tmdb_settings_from_env():
+    settings = load_tmdb_settings_from_env(
+        {"TMDB_ACCESS_TOKEN": "token-1", "TMDB_API_KEY": "key-1"}
+    )
+    assert settings.enabled is True
+    assert settings.configured is True
+    assert settings.access_token == "token-1"
+    assert settings.api_key == "key-1"
+    assert settings.language == "zh-CN"
+
+    key_only = load_tmdb_settings_from_env({"TMDB_API_KEY": "key-1"})
+    assert key_only.enabled is True
+    assert key_only.configured is True
+
+    disabled = load_tmdb_settings_from_env(
+        {"TMDB_ACCESS_TOKEN": "token-1", "TMDB_ENABLED": "0"}
+    )
+    assert disabled.enabled is False
+
+    missing = load_tmdb_settings_from_env({})
+    assert missing.enabled is False
+    assert missing.configured is False
+
+
+def test_tmdb_client_bearer_auth_parsing_and_cache(env):
+    calls = []
+
+    def urlopen(request, timeout=None):
+        calls.append((request.full_url, dict(request.headers), timeout))
+        return FakeResponse(_response())
+
+    settings = TmdbSettings(enabled=True, access_token="token-1", cache_days=30)
+    client = TmdbClient(settings, env.database, now=lambda: 1000.0, urlopen=urlopen)
+    movies = client.search_movie("天蝎座之夜3", 2022)
+    assert len(movies) == 1
+    assert movies[0].title == "天蝎座之夜3"
+    assert movies[0].original_title == "Scorpio Nights 3"
+    assert movies[0].release_year == 2022
+    assert movies[0].popularity == 12.5
+
+    url, headers, timeout = calls[0]
+    query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    assert query["query"] == ["天蝎座之夜3"]
+    assert query["year"] == ["2022"]
+    assert query["language"] == ["zh-CN"]
+    assert "api_key" not in query
+    assert headers.get("Authorization") == "Bearer token-1"
+    assert timeout == 10
+
+    # 第二次命中缓存，不再发起 HTTP 请求
+    movies_again = client.search_movie("天蝎座之夜3", 2022)
+    assert len(movies_again) == 1
+    assert len(calls) == 1
+
+
+def test_tmdb_client_api_key_and_failure(env):
+    calls = []
+
+    def urlopen(request, timeout=None):
+        calls.append(request.full_url)
+        return FakeResponse(_response())
+
+    settings = TmdbSettings(enabled=True, api_key="key-1")
+    client = TmdbClient(settings, env.database, urlopen=urlopen)
+    assert len(client.search_movie("银饰", 2005)) == 1
+    query = urllib.parse.parse_qs(urllib.parse.urlparse(calls[0]).query)
+    assert query["api_key"] == ["key-1"]
+
+    def failing_urlopen(request, timeout=None):
+        raise TimeoutError("network down")
+
+    broken = TmdbClient(settings, env.database, urlopen=failing_urlopen)
+    assert broken.search_movie("另一部电影", 2006) == []
+
+
+def test_enrich_with_tmdb_fixes_prefix_noise(env):
+    name = "98堂特供版.天蝎座之夜3.ScorpioNights3.2022.mp4"
+    baseline = classify(name, env.config, env.rules)
+    assert baseline.media_type.value == "CAT3"
+    assert baseline.suggested_name != "天蝎座之夜3 (2022)"
+
+    class StubClient:
+        settings = TmdbSettings(enabled=True, access_token="token")
+
+        def search_movie(self, query, year=None):
+            if query in ("ScorpioNights3", "天蝎座之夜3"):
+                return [TmdbMovie(123, "天蝎座之夜3", "Scorpio Nights 3", 2022)]
+            return []
+
+    enriched = enrich_with_tmdb(StubClient(), name, env.config, env.rules, baseline)
+    assert enriched.media_type.value == "CAT3"
+    assert enriched.suggested_name == "天蝎座之夜3 (2022)"
+    assert enriched.decision.value == "AUTO_CANDIDATE"
+    assert enriched.confidence >= 0.85
+    assert enriched.warnings == []
+    assert any("TMDB 匹配" in item for item in enriched.result.evidence)
+
+
+def test_enrich_with_tmdb_no_match_returns_original(env):
+    name = "某电影.2020.mp4"
+    baseline = classify(name, env.config, env.rules)
+
+    class NoMatchClient:
+        settings = TmdbSettings(enabled=True, access_token="token")
+
+        def search_movie(self, query, year=None):
+            return []
+
+    enriched = enrich_with_tmdb(NoMatchClient(), name, env.config, env.rules, baseline)
+    assert enriched is baseline
+
+
+def test_analyzer_uses_tmdb_client(env):
+    video = env.download / "98堂特供版.天蝎座之夜3.ScorpioNights3.2022.mp4"
+    video.write_bytes(b"video")
+
+    @dataclass
+    class StubClient:
+        settings: TmdbSettings = TmdbSettings(enabled=True, access_token="token")
+
+        def search_movie(self, query, year=None):
+            if query in ("ScorpioNights3", "天蝎座之夜3"):
+                return [TmdbMovie(123, "天蝎座之夜3", "Scorpio Nights 3", 2022)]
+            return []
+
+    analyzer = Analyzer(
+        env.config,
+        env.rules,
+        probe=_probe_ok,
+        tmdb_client=StubClient(),
+    )
+    analysis = analyzer.analyze(video)
+    assert analysis.primary is not None
+    assert analysis.primary.suggested_name == "天蝎座之夜3 (2022)"
+    assert analysis.primary.decision.value == "AUTO_CANDIDATE"

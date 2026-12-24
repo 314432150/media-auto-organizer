@@ -27,6 +27,8 @@ from ..cli import _format_archive_summary, _format_scan_summary
 from ..config import AppConfig, Rules
 from ..database import Database
 from ..logging_setup import configure_logging, get_logger
+from ..metadata.tmdb import TmdbClient, enrich_with_tmdb, load_tmdb_settings_from_env
+from ..models import MediaType
 from ..recognizers.classifier import classify
 from ..review import (
     ReviewError,
@@ -251,6 +253,12 @@ def create_app(
 ) -> FastAPI:
     web_settings = settings or load_web_settings_from_env()
     database.init_schema()
+    tmdb_settings = load_tmdb_settings_from_env()
+    tmdb_client = (
+        TmdbClient(tmdb_settings, database)
+        if tmdb_settings.enabled and tmdb_settings.configured
+        else None
+    )
     if database.get_web_auth() is None:
         database.ensure_web_auth(
             web_settings.username, hash_password(web_settings.password), _now_iso()
@@ -397,6 +405,15 @@ def create_app(
             "dry_run": effective_dry_run(),
         }
 
+    def _classify_preview(name: str, cfg: AppConfig, rls: Rules):
+        result = classify(name, cfg, rls)
+        if tmdb_client is not None and result.media_type in (MediaType.CAT3, MediaType.UNKNOWN):
+            try:
+                result = enrich_with_tmdb(tmdb_client, name, cfg, rls, result)
+            except Exception:
+                pass
+        return result
+
     def _summarize_classification(result) -> dict[str, Any]:
         return {
             "media_type": result.media_type.value,
@@ -466,6 +483,11 @@ def create_app(
             "config_items": settings_items(database, config, rules),
             "advanced_rules": advanced_rules_snapshot(effective_rules),
             "advanced_defaults": advanced_rules_snapshot(rules),
+            "tmdb": {
+                "configured": bool(tmdb_client is not None),
+                "enabled": bool(tmdb_client is not None),
+                "language": tmdb_settings.language,
+            },
             "paths": paths,
             "rules_info": {
                 "container_file": "/app/config/rules.yaml",
@@ -542,8 +564,12 @@ def create_app(
 
         comparison: list[dict[str, Any]] = []
         for sample in samples:
-            before = _summarize_classification(classify(sample, current_config, current_rules))
-            after = _summarize_classification(classify(sample, draft_config, draft_rules))
+            before = _summarize_classification(
+                _classify_preview(sample, current_config, current_rules)
+            )
+            after = _summarize_classification(
+                _classify_preview(sample, draft_config, draft_rules)
+            )
             comparison.append(
                 {
                     "name": sample,
@@ -596,9 +622,11 @@ def create_app(
         changed_parts: list[str] = []
         for sample in log_samples:
             before = _summarize_classification(
-                classify(sample, current_config, current_rules)
+                _classify_preview(sample, current_config, current_rules)
             )
-            after = _summarize_classification(classify(sample, draft_config, draft_rules))
+            after = _summarize_classification(
+                _classify_preview(sample, draft_config, draft_rules)
+            )
             if before != after:
                 changed_parts.append(
                     f"{sample}: {before['media_type']}/{before['suggested_name'] or '-'}"

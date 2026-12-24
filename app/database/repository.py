@@ -435,6 +435,28 @@ class Database:
 
     # ------------------------------------------------------------ 归档支持
 
+    def get_metadata_cache(self, cache_key: str) -> Optional[tuple[str, float]]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload, fetched_at FROM metadata_cache WHERE cache_key = ?",
+                (cache_key,),
+            ).fetchone()
+            if row is None:
+                return None
+            return str(row["payload"]), float(row["fetched_at"])
+
+    def set_metadata_cache(self, cache_key: str, payload: str, fetched_at: float) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO metadata_cache (cache_key, payload, fetched_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(cache_key) DO UPDATE SET
+                    payload = excluded.payload, fetched_at = excluded.fetched_at
+                """,
+                (cache_key, payload, fetched_at),
+            )
+
     def add_operation_log(
         self,
         item_id: Optional[int],

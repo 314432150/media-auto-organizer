@@ -79,7 +79,7 @@ class Scanner:
         self._rules = rules
         self._db = database
         self._clock = clock
-        self._analyzer = analyzer or Analyzer(config, rules)
+        self._analyzer = analyzer or Analyzer(config, rules, database=database)
 
     def runtime_interval_override(self) -> Optional[int]:
         raw = self._db.get_setting("scan_interval_seconds")
