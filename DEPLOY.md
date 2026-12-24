@@ -142,7 +142,7 @@ docker compose logs -f --tail=100
     - **识别与规则**（按功能领域分组，不再区分“基础规则/高级规则”；草稿修改后先预览、确认后才应用）：
       - 通用识别规则：自动归档置信度阈值 `auto_archive_threshold`（0.01–1.0）、视频扩展名 `video_extensions`、忽略的临时文件后缀 `ignore_extensions`
       - JAV 识别（带「启用 JAV 识别」开关，关闭时隐藏整块 JAV 设置并提示不参与识别）：`pattern` 正则、`suffix_markers`、`exclude_labels`、`domain_suffixes`、`reject_number_ranges`、JAV 置信度权重
-      - CAT3 识别（带「启用 CAT3 识别」开关，关闭时隐藏整块 CAT3 设置并提示不参与识别）：命名模板 `naming.cat3_chinese` / `naming.cat3_english`（必须含 `{title}`、`{year}`；当前仅支持这两个占位符，可自定义格式如 `{title} ({year})`、`{title} [{year}]`、`{year} - {title}`）、`year_min/year_max`、单一「噪声/标签词」列表 `cat3_noise_words`、CAT3 置信度权重。内置常见画质/字幕/语言/版本标签与标签正则、歧义标签、括号内标签、系列关键词/分隔符继续作为 `rules.yaml` 内部默认规则生效，不再在 WebUI 暴露多个词表；`cat3_noise_words` 只需填写额外噪声词（站点名、特供版、特殊后缀等），会同时追加到发行的标签与括号标签匹配集合
+      - CAT3 识别（带「启用 CAT3 识别」开关，关闭时隐藏整块 CAT3 设置并提示不参与识别）：命名模板 `naming.cat3_chinese` / `naming.cat3_english`（必须含 `{title}`、`{year}`；当前仅支持这两个占位符，可自定义格式如 `{title} ({year})`、`{title} [{year}]`、`{year} - {title}`）、`year_min/year_max`、单一「噪声/标签词」列表 `cat3_noise_words`、CAT3 置信度权重。内置常见画质/字幕/语言/版本标签与标签正则、歧义标签、括号内标签、系列关键词/分隔符已内置在识别器代码中，从 `rules.yaml`、配置模型与高级规则 API 中彻底移除（`rules.cat3` 仅保留 `year_min`/`year_max`/`weights`）；`cat3_noise_words` 只需填写额外噪声词（站点名、特供版、特殊后缀等），会同时追加到标签与括号标签匹配集合
       - 探测与伴随文件：FFprobe 超时 `ffprobe_timeout_seconds`、`ffprobe_executable`、`subtitle_extensions`、`image_extensions`、`nfo_extensions`、忽略目录名 `ignore_directories`（默认包含 `云盘缓存文件`，不递归进入，支持 `*` 通配符）
       - 权重默认以“权重预设”展示（默认（推荐） / 更严格（保守） / 更宽松（激进） / 自定义），并说明各档加减分缩放效果与适用场景；详细权重默认折叠，展开后可逐项“滑块 + 数值输入”微调，每项带中文说明与默认值。界面同时给出 JAV/CAT3 置信度计算公式。
       - 每张功能卡片（通用 / JAV / CAT3 / 探测与伴随文件）提供「恢复本组默认」：只把该组草稿字段填回 `rules.yaml` 默认值，仍不会自动保存，需「预览并应用」确认。

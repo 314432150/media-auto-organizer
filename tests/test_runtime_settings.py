@@ -80,9 +80,7 @@ def test_runtime_settings_defaults_overrides_and_validation(env):
     assert effective_rules.video_extensions == frozenset({"mp4", "mkv"})
     assert effective_rules.scan.ignore_extensions == (".part", ".mycache")
     assert effective_rules.scan.ignore_directories == ("云盘缓存文件", "temp-*")
-    assert "CustomTag" in effective_rules.cat3.release_tags
-    assert "CustomTag" in effective_rules.cat3.bracket_tags
-    assert "DVD" in effective_rules.cat3.release_tags
+    assert effective_rules.cat3.extra_noise_words == ("CustomTag",)
     # 未覆盖字段保持原值
     assert effective_rules.scan.ffprobe_executable == env.rules.scan.ffprobe_executable
 

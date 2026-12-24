@@ -94,13 +94,8 @@ class JavRules:
 class Cat3Rules:
     year_min: int
     year_max: int
-    release_tags: tuple[str, ...]
-    tag_patterns: tuple[str, ...]
-    ambiguous_tags: frozenset[str]
-    bracket_tags: frozenset[str]
-    series_keywords: tuple[str, ...]
-    series_separators: tuple[str, ...]
     weights: Mapping[str, float]
+    extra_noise_words: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -470,12 +465,6 @@ def _parse_cat3_rules(data: Mapping[str, Any]) -> Cat3Rules:
         (
             "year_min",
             "year_max",
-            "release_tags",
-            "tag_patterns",
-            "ambiguous_tags",
-            "bracket_tags",
-            "series_keywords",
-            "series_separators",
             "weights",
         ),
         "rules.cat3",
@@ -486,37 +475,11 @@ def _parse_cat3_rules(data: Mapping[str, Any]) -> Cat3Rules:
     if year_min > year_max:
         raise ConfigError("rules.cat3.year_min 不能大于 year_max")
 
-    release_tags = tuple(_req_str_list(mapping, "release_tags", "rules.cat3"))
-    tag_patterns = tuple(_req_str_list(mapping, "tag_patterns", "rules.cat3"))
-    for index, pattern in enumerate(tag_patterns):
-        where = f"rules.cat3.tag_patterns[{index}]"
-        _check_regex_safety(pattern, where)
-        try:
-            re.compile(pattern, re.IGNORECASE)
-        except re.error as exc:
-            raise ConfigError(f"{where} 不是合法正则: {exc}") from exc
-
-    ambiguous_tags = frozenset(
-        item.lower()
-        for item in _req_str_list(mapping, "ambiguous_tags", "rules.cat3", allow_empty=True)
-    )
-    bracket_tags = frozenset(
-        _req_str_list(mapping, "bracket_tags", "rules.cat3", allow_empty=True)
-    )
-    series_keywords = tuple(_req_str_list(mapping, "series_keywords", "rules.cat3"))
-    series_separators = tuple(_req_str_list(mapping, "series_separators", "rules.cat3"))
     weights = _req_weight_map(mapping["weights"], "rules.cat3.weights", _CAT3_WEIGHT_KEYS)
 
-    # 所有标签比较前都会做 NFKC + lower，提前规范化避免配置与实现不一致
     return Cat3Rules(
         year_min=year_min,
         year_max=year_max,
-        release_tags=release_tags,
-        tag_patterns=tag_patterns,
-        ambiguous_tags=ambiguous_tags,
-        bracket_tags=bracket_tags,
-        series_keywords=series_keywords,
-        series_separators=series_separators,
         weights=weights,
     )
 
@@ -631,12 +594,6 @@ def rules_to_data(rules: Rules) -> dict[str, Any]:
         "cat3": {
             "year_min": rules.cat3.year_min,
             "year_max": rules.cat3.year_max,
-            "release_tags": list(rules.cat3.release_tags),
-            "tag_patterns": list(rules.cat3.tag_patterns),
-            "ambiguous_tags": sorted(rules.cat3.ambiguous_tags),
-            "bracket_tags": sorted(rules.cat3.bracket_tags),
-            "series_keywords": list(rules.cat3.series_keywords),
-            "series_separators": list(rules.cat3.series_separators),
             "weights": {key: rules.cat3.weights[key] for key in CAT3_WEIGHT_KEYS},
         },
         "scan": {

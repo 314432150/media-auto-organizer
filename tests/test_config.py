@@ -146,12 +146,12 @@ def test_naming_template_missing_placeholder_raises(tmp_path, rules_path):
         load_rules(broken)
 
 
-def test_invalid_cat3_tag_pattern_raises(tmp_path, rules_path):
+def test_removed_cat3_tag_fields_are_rejected(tmp_path, rules_path):
     data = copy.deepcopy(_load_yaml(rules_path))
-    data["cat3"]["tag_patterns"].append("([0-9")
+    data["cat3"]["tag_patterns"] = ["([0-9"]
     broken = tmp_path / "rules.yaml"
     _write_yaml(broken, data)
-    with pytest.raises(ConfigError):
+    with pytest.raises(ConfigError, match="未知字段"):
         load_rules(broken)
 
 

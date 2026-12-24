@@ -28,17 +28,119 @@ _WORD_RE = re.compile(
 )
 _YEAR_RE = re.compile(r"^\d{4}$")
 
+# 内置标签与结构规则：属于识别器默认知识，不再作为 rules.yaml / WebUI 配置项暴露。
+# 用户额外需要的站点名/特供版等噪声词统一通过运行时的“噪声/标签词”列表补充。
+_BUILTIN_RELEASE_TAGS: tuple[str, ...] = (
+    "2160p",
+    "1080p",
+    "1080i",
+    "720p",
+    "480p",
+    "BluRay",
+    "BDRip",
+    "BRRip",
+    "DVD",
+    "DVDRip",
+    "WEB-DL",
+    "WEBRip",
+    "HDTV",
+    "UNCUT",
+    "H264",
+    "H265",
+    "X264",
+    "X265",
+    "HEVC",
+    "AV1",
+    "AAC",
+    "AC3",
+    "DTS",
+    "10bit",
+    "CMCT",
+    "CHS",
+    "CHT",
+    "Japanese",
+    "Chinese",
+    "Mandarin",
+    "Cantonese",
+    "French",
+    "Korean",
+    "English",
+    "国语",
+    "粤语",
+    "中文字幕",
+    "完整未删节",
+)
+
+_BUILTIN_TAG_PATTERNS: tuple[str, ...] = (
+    r"^(?:hd|fhd|uhd)?(?:2160|1080|720|480)[pi]$",
+    r"^[xh]26[45]$",
+    r"^[0-9]{1,2}bit$",
+    r"^(?:bluray|bdrip|brrip|webrip|web-dl|hdtv|remux|dvdrip)$",
+)
+
+_BUILTIN_AMBIGUOUS_TAGS: tuple[str, ...] = (
+    "UNCUT",
+    "HD",
+    "UHD",
+    "HDR",
+    "Japanese",
+    "Chinese",
+    "Mandarin",
+    "Cantonese",
+    "French",
+    "Korean",
+    "English",
+)
+
+_BUILTIN_BRACKET_TAGS: tuple[str, ...] = (
+    "中文字幕",
+    "中文",
+    "中字",
+    "简繁字幕",
+    "双语字幕",
+    "完整未删节",
+    "未删减",
+    "完整版",
+    "无码",
+    "无修正",
+    "高清",
+    "蓝光",
+    "纯净版",
+)
+
+_BUILTIN_SERIES_KEYWORDS: tuple[str, ...] = (
+    "三部曲",
+    "二部曲",
+    "四部曲",
+    "系列",
+    "合集",
+    "全集",
+)
+
+_BUILTIN_SERIES_SEPARATORS: tuple[str, ...] = ("~",)
+
 
 class _TagMatcher:
-    """基于规则的标签匹配（整体匹配 + 词边界，不做无条件子串删除）。"""
+    """基于内置规则 + 额外噪声词的标签匹配（整体匹配 + 词边界）。"""
 
     def __init__(self, rules: Cat3Rules) -> None:
-        self._tags = {normalize_text(tag).strip().lower() for tag in rules.release_tags}
-        self._ambiguous = {normalize_text(tag).strip().lower() for tag in rules.ambiguous_tags}
+        extra = tuple(getattr(rules, "extra_noise_words", ()) or ())
+        normalized_extra = [
+            normalize_text(tag).strip().lower() for tag in extra if normalize_text(tag).strip()
+        ]
+        self._tags = {
+            normalize_text(tag).strip().lower()
+            for tag in (*_BUILTIN_RELEASE_TAGS, *normalized_extra)
+        }
+        self._ambiguous = {
+            normalize_text(tag).strip().lower() for tag in _BUILTIN_AMBIGUOUS_TAGS
+        }
         self._bracket = {
-            normalize_text(tag).strip().lower() for tag in rules.bracket_tags
+            normalize_text(tag).strip().lower() for tag in _BUILTIN_BRACKET_TAGS
         } | self._tags
-        self._patterns = [re.compile(pattern, re.IGNORECASE) for pattern in rules.tag_patterns]
+        self._patterns = [
+            re.compile(pattern, re.IGNORECASE) for pattern in _BUILTIN_TAG_PATTERNS
+        ]
 
     def is_ambiguous(self, token: str) -> bool:
         return normalize_text(token).strip().lower() in self._ambiguous
@@ -122,12 +224,12 @@ def recognize_cat3(name: str, rules: Rules) -> Cat3Recognition:
     segments: list[tuple[str, bool]] = []
     for text, bracketed in raw_segments:
         new_text = text
-        for sep in cat3_rules.series_separators:
+        for sep in _BUILTIN_SERIES_SEPARATORS:
             if sep in new_text:
                 left, _, right = new_text.rpartition(sep)
                 right_clean = right.strip()
                 if right_clean and any(
-                    keyword in left for keyword in cat3_rules.series_keywords
+                    keyword in left for keyword in _BUILTIN_SERIES_KEYWORDS
                 ):
                     warnings.append(f"已截断系列前缀: {left}{sep}")
                     evidence.append(f"系列前缀: {left}{sep} -> 保留 {right_clean}")

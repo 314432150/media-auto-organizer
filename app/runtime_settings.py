@@ -128,11 +128,6 @@ ADVANCED_RULE_FIELDS: dict[str, tuple[str, ...]] = {
     "cat3": (
         "year_min",
         "year_max",
-        "tag_patterns",
-        "ambiguous_tags",
-        "bracket_tags",
-        "series_keywords",
-        "series_separators",
         "weights",
     ),
     "scan": (
@@ -315,19 +310,10 @@ def _apply_runtime_values(
             cat3_enabled=overrides.get("cat3_enabled", config.classification.cat3_enabled),
         ),
     )
-    cat3_rules = rules.cat3
-    extra_noise = tuple(overrides.get("cat3_noise_words", ()))
-    if extra_noise:
-        release_tags = list(cat3_rules.release_tags)
-        for word in extra_noise:
-            if word not in release_tags:
-                release_tags.append(word)
-        bracket_tags = frozenset(cat3_rules.bracket_tags) | frozenset(extra_noise)
-        cat3_rules = replace(
-            cat3_rules,
-            release_tags=tuple(release_tags),
-            bracket_tags=bracket_tags,
-        )
+    cat3_rules = replace(
+        rules.cat3,
+        extra_noise_words=tuple(overrides.get("cat3_noise_words", rules.cat3.extra_noise_words)),
+    )
     effective_rules = replace(
         rules,
         video_extensions=frozenset(
@@ -368,11 +354,6 @@ def advanced_rules_snapshot(rules: Rules) -> dict[str, Any]:
         "cat3": {
             "year_min": rules.cat3.year_min,
             "year_max": rules.cat3.year_max,
-            "tag_patterns": list(rules.cat3.tag_patterns),
-            "ambiguous_tags": sorted(rules.cat3.ambiguous_tags),
-            "bracket_tags": sorted(rules.cat3.bracket_tags),
-            "series_keywords": list(rules.cat3.series_keywords),
-            "series_separators": list(rules.cat3.series_separators),
             "weights": {key: rules.cat3.weights[key] for key in CAT3_WEIGHT_KEYS},
         },
         "scan": {
