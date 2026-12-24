@@ -1262,11 +1262,94 @@ textarea:focus-visible {
   margin-bottom: 4px;
 }
 
+.config-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 16px;
+  align-items: start;
+}
+
+.config-grid .field {
+  margin-bottom: 0;
+}
+
+.config-bool {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  cursor: pointer;
+  min-height: 84px;
+}
+
+.config-bool input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  flex: 0 0 18px;
+  margin: 3px 0 0;
+  accent-color: var(--primary);
+}
+
+.config-bool span {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.config-bool small {
+  color: var(--muted);
+}
+
+.input-with-unit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.input-with-unit input {
+  flex: 1;
+  min-width: 0;
+}
+
+.input-with-unit .unit {
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.path-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+}
+
+.path-grid .kv dd code,
+.review-reason code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface-3);
+  font-size: 12px;
+}
+
 /* ------------------------------------------------------------ 响应式 */
 
 @media (max-width: 1080px) {
   .stats-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .config-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .config-grid,
+  .path-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

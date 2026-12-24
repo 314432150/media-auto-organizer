@@ -731,6 +731,16 @@ class Database:
             )
             self._log(conn, None, "SETTING_CHANGE", now_iso, result=f"{key}={value}")
 
+    def delete_settings(self, keys: Sequence[str]) -> None:
+        if not keys:
+            return
+        placeholders = ",".join("?" for _ in keys)
+        with self._connect() as conn:
+            conn.execute(
+                f"DELETE FROM runtime_settings WHERE key IN ({placeholders})",
+                list(keys),
+            )
+
     def get_web_auth(self) -> Optional[dict]:
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM web_auth WHERE id = 1").fetchone()

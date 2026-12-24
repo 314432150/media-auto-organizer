@@ -947,6 +947,42 @@
     }
   }
 
+  function renderConfigSetting(item) {
+    const key = item.key;
+    const id = `config-${key}`;
+    const overrideBadge = item.override ? badge('已覆盖', 'warning') : '';
+    const help = item.help ? `<small>${escapeHtml(item.help)}</small>` : '';
+    const defaultNote = item.override
+      ? `（默认 ${escapeHtml(Array.isArray(item.default) ? item.default.join(', ') : item.default)}）`
+      : '';
+    if (item.type === 'bool') {
+      return `<label class="config-bool" for="${attr(id)}">
+        <input type="checkbox" id="${attr(id)}" data-config-key="${attr(key)}" data-config-type="bool" ${item.value ? 'checked' : ''}>
+        <span><strong>${escapeHtml(item.label)}</strong> ${overrideBadge}<br><small>${escapeHtml(item.help || '')}</small></span>
+      </label>`;
+    }
+    if (item.type === 'list') {
+      return `<label class="field" for="${attr(id)}">
+        <span>${escapeHtml(item.label)} ${overrideBadge}</span>
+        <textarea id="${attr(id)}" rows="4" spellcheck="false" data-config-key="${attr(key)}" data-config-type="list">${escapeHtml((item.value || []).join('\n'))}</textarea>
+        <small>${escapeHtml(item.help || '')}${defaultNote ? ` ${escapeHtml(defaultNote)}` : ''}</small>
+      </label>`;
+    }
+    const attributes = [];
+    if (item.min !== undefined) attributes.push(`min="${attr(item.min)}"`);
+    if (item.max !== undefined) attributes.push(`max="${attr(item.max)}"`);
+    if (item.step !== undefined) attributes.push(`step="${attr(item.step)}"`);
+    const unit = item.unit ? `<span class="unit">${escapeHtml(item.unit)}</span>` : '';
+    return `<label class="field" for="${attr(id)}">
+      <span>${escapeHtml(item.label)} ${overrideBadge}</span>
+      <div class="input-with-unit">
+        <input id="${attr(id)}" type="number" inputmode="decimal" ${attributes.join(' ')} value="${attr(item.value)}" data-config-key="${attr(key)}" data-config-type="${attr(item.type)}">
+        ${unit}
+      </div>
+      ${help ? `<small>${escapeHtml(item.help || '')}${defaultNote ? ` ${escapeHtml(defaultNote)}` : ''}</small>` : defaultNote ? `<small>${escapeHtml(defaultNote)}</small>` : ''}
+    </label>`;
+  }
+
   async function loadSettings() {
     const container = byId('view-settings');
     showLoading(container, '正在加载设置…');
@@ -957,6 +993,9 @@
       const writable = Boolean(data.download_writable);
       const minLength = Number(data.min_password_length || 8);
       const usernameRule = data.username_rule || '用户名需为 3-32 位字母、数字、下划线、点或连字符';
+      const configItems = Array.isArray(data.config_items) ? data.config_items : [];
+      const pathsInfo = Array.isArray(data.paths) ? data.paths : [];
+      const rulesInfo = data.rules_info || {};
       const modeBadge = badge(dryRun ? 'Dry Run 演练' : '正式运行', dryRun ? 'info' : 'success');
       const toggleLabel = dryRun ? '切换为正式运行' : '切回 Dry Run 演练';
       const toggleClass = dryRun ? 'btn btn-primary' : 'btn btn-outline';
@@ -1034,6 +1073,48 @@
             </form>
           </div>
         </div>
+
+        <div class="card panel" style="margin-top:16px">
+          <div class="section-head">
+            <div>
+              <h2>扫描与识别参数</h2>
+              <p class="hint">保存后写入运行时设置，覆盖 config.yaml / rules.yaml 对应项并唤醒后台线程；重启后仍保留。</p>
+            </div>
+            <div class="settings-actions" style="margin-top:0">
+              <button id="runtime-reset-btn" class="btn btn-outline btn-sm" type="button">恢复默认</button>
+              <button id="runtime-save-btn" class="btn btn-primary btn-sm" type="button">保存参数</button>
+            </div>
+          </div>
+          <p id="runtime-error" class="form-error" role="alert" hidden></p>
+          <div id="runtime-settings-form" class="config-grid">
+            ${configItems.map(renderConfigSetting).join('')}
+          </div>
+        </div>
+
+        <div class="card panel" style="margin-top:16px">
+          <div class="section-head">
+            <div>
+              <h2>目录与完整识别规则</h2>
+              <p class="hint">容器挂载路径与 rules.yaml 高级规则不在 WebUI 中直接改写。</p>
+            </div>
+          </div>
+          <div class="path-grid">
+            ${pathsInfo
+              .map(
+                (entry) => `<div class="kv">
+                  <dt>${escapeHtml(entry.label || '')}</dt>
+                  <dd><code>${escapeHtml(entry.container || '')}</code> ${badge(entry.writable ? '可写' : '只读', entry.writable ? 'success' : 'warning')}
+                    <br><small>宿主机路径由 .env 的 <code>${escapeHtml(entry.env_var || '')}</code> 控制，修改后需重建容器。</small></dd>
+                </div>`,
+              )
+              .join('')}
+          </div>
+          <div class="review-reason" style="margin-top:12px">
+            <strong>识别规则说明：</strong>${escapeHtml(rulesInfo.note || '')}<br>
+            容器内：<code>${escapeHtml(rulesInfo.container_file || '/app/config/rules.yaml')}</code><br>
+            宿主机：<code>${escapeHtml(rulesInfo.host_file || '')}</code>
+          </div>
+        </div>
       `;
 
       enhancePasswordInputs(container);
@@ -1060,6 +1141,76 @@
             if (err.status !== 401) toast(err.message || '切换失败', 'error');
             toggleButton.disabled = false;
             toggleButton.textContent = toggleLabel;
+          }
+        });
+      }
+
+      const runtimeSave = byId('runtime-save-btn');
+      if (runtimeSave) {
+        runtimeSave.addEventListener('click', async () => {
+          const error = byId('runtime-error');
+          error.hidden = true;
+          const values = {};
+          try {
+            $$('[data-config-key]', byId('runtime-settings-form')).forEach((input) => {
+              const key = input.dataset.configKey;
+              const type = input.dataset.configType;
+              if (type === 'bool') {
+                values[key] = input.checked;
+              } else if (type === 'int') {
+                const number = Number(input.value);
+                if (input.value.trim() === '' || !Number.isInteger(number)) {
+                  throw new Error(`${key} 必须是整数`);
+                }
+                values[key] = number;
+              } else if (type === 'float') {
+                const number = Number(input.value);
+                if (input.value.trim() === '' || Number.isNaN(number)) {
+                  throw new Error(`${key} 必须是数字`);
+                }
+                values[key] = number;
+              } else if (type === 'list') {
+                values[key] = input.value
+                  .split(/\r?\n|,/)
+                  .map((entry) => entry.trim())
+                  .filter(Boolean);
+              }
+            });
+          } catch (err) {
+            error.textContent = err.message;
+            error.hidden = false;
+            return;
+          }
+          runtimeSave.disabled = true;
+          runtimeSave.textContent = '保存中…';
+          try {
+            await api('/api/settings/runtime', { method: 'POST', body: { settings: values } });
+            toast('扫描与识别参数已保存，后台将在下一周期生效', 'success');
+            await refreshOverviewQuiet();
+            await loadSettings();
+          } catch (err) {
+            if (err.status !== 401) {
+              error.textContent = err.message || '保存失败';
+              error.hidden = false;
+            }
+            runtimeSave.disabled = false;
+            runtimeSave.textContent = '保存参数';
+          }
+        });
+      }
+
+      const runtimeReset = byId('runtime-reset-btn');
+      if (runtimeReset) {
+        runtimeReset.addEventListener('click', async () => {
+          if (!window.confirm('确认恢复所有扫描与识别参数为配置文件默认值？')) return;
+          runtimeReset.disabled = true;
+          try {
+            await api('/api/settings/runtime/reset', { method: 'POST' });
+            toast('已恢复默认运行参数', 'success');
+            await loadSettings();
+          } catch (err) {
+            if (err.status !== 401) toast(err.message || '恢复失败', 'error');
+            runtimeReset.disabled = false;
           }
         });
       }

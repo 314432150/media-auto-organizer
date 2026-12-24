@@ -467,6 +467,110 @@ def test_change_username_persists_and_invalidates_sessions(env):
     assert client2.get("/api/settings").json()["username"] == "new_admin"
 
 
+def test_settings_endpoint_exposes_runtime_items_paths_and_rules_info(env):
+    app = _make_app(env)
+    client = TestClient(app)
+    _login(client)
+
+    data = client.get("/api/settings").json()
+    items = {item["key"]: item for item in data["config_items"]}
+    assert {
+        "scan_interval_seconds",
+        "scan_stable_seconds",
+        "ffprobe_timeout_seconds",
+        "ignore_hidden",
+        "auto_archive_threshold",
+        "jav_enabled",
+        "cat3_enabled",
+        "video_extensions",
+        "ignore_extensions",
+        "cat3_release_tags",
+    } <= set(items)
+    assert items["scan_interval_seconds"]["value"] == env.config.scan.interval_seconds
+    assert items["scan_interval_seconds"]["type"] == "int"
+    assert items["video_extensions"]["type"] == "list"
+    assert items["video_extensions"]["value"] == sorted(env.rules.video_extensions)
+    assert items["scan_stable_seconds"]["override"] is False
+
+    paths = {entry["label"]: entry for entry in data["paths"]}
+    assert len(paths) >= 5
+    assert any(entry["container"] == env.config.paths.download for entry in data["paths"])
+    assert any(entry["env_var"] == "DOWNLOADS_DIR" for entry in data["paths"])
+    assert "rules.yaml" in data["rules_info"]["note"]
+    assert data["rules_info"]["container_file"].endswith("rules.yaml")
+
+
+def test_settings_runtime_update_validation_reset_and_persistence(env):
+    app = _make_app(env)
+    client = TestClient(app)
+    _login(client)
+
+    update = client.post(
+        "/api/settings/runtime",
+        json={
+            "settings": {
+                "scan_interval_seconds": 30,
+                "scan_stable_seconds": 45,
+                "auto_archive_threshold": 0.9,
+                "jav_enabled": False,
+                "video_extensions": ["mp4", ".mkv"],
+                "ignore_extensions": [".part", ".custom"],
+                "cat3_release_tags": ["DVD", "CustomTag"],
+            }
+        },
+    )
+    assert update.status_code == 200
+    updated_items = {item["key"]: item for item in update.json()["config_items"]}
+    assert updated_items["scan_interval_seconds"]["value"] == 30
+    assert updated_items["scan_interval_seconds"]["override"] is True
+    assert updated_items["scan_stable_seconds"]["value"] == 45
+    assert updated_items["auto_archive_threshold"]["value"] == 0.9
+    assert updated_items["jav_enabled"]["value"] is False
+    assert updated_items["video_extensions"]["value"] == ["mp4", "mkv"]
+    assert updated_items["cat3_release_tags"]["value"] == ["DVD", "CustomTag"]
+    assert env.database.get_setting("scan_stable_seconds") == "45"
+    assert env.database.get_setting("jav_enabled") == "false"
+
+    # 重建应用后覆盖仍保留
+    app2 = _make_app(env)
+    client2 = TestClient(app2)
+    _login(client2)
+    persisted = {
+        item["key"]: item for item in client2.get("/api/settings").json()["config_items"]
+    }
+    assert persisted["scan_interval_seconds"]["value"] == 30
+    assert persisted["scan_interval_seconds"]["override"] is True
+
+    bad_range = client2.post(
+        "/api/settings/runtime", json={"settings": {"scan_stable_seconds": 0}}
+    )
+    assert bad_range.status_code == 400
+    assert "超出范围" in bad_range.json()["detail"]
+
+    bad_empty = client2.post(
+        "/api/settings/runtime", json={"settings": {"video_extensions": []}}
+    )
+    assert bad_empty.status_code == 400
+    assert "不能为空" in bad_empty.json()["detail"]
+
+    bad_key = client2.post(
+        "/api/settings/runtime", json={"settings": {"unknown_key": 1}}
+    )
+    assert bad_key.status_code == 400
+    assert "未知的设置项" in bad_key.json()["detail"]
+
+    reset = client2.post("/api/settings/runtime/reset")
+    assert reset.status_code == 200
+    reset_items = {item["key"]: item for item in reset.json()["config_items"]}
+    assert reset_items["scan_interval_seconds"]["value"] == env.config.scan.interval_seconds
+    assert reset_items["scan_interval_seconds"]["override"] is False
+    assert env.database.get_setting("scan_stable_seconds") is None
+    # 不影响 dry_run 等其他运行时设置
+    client2.post("/api/settings/dry-run", json={"dry_run": False})
+    client2.post("/api/settings/runtime/reset")
+    assert env.database.get_setting("dry_run") == "false"
+
+
 def test_toggle_dry_run_mode_override_and_approve_archives(env, clock):
     item, task, _video = _prepare_review_item(env, clock)
     app = _make_app(env)  # config.general.dry_run = True

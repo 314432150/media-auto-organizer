@@ -35,6 +35,13 @@ from ..review import (
     list_reviews,
     reject_review_task,
 )
+from ..runtime_settings import (
+    RuntimeSettingError,
+    effective_config_rules,
+    reset_runtime_settings,
+    save_runtime_settings,
+    settings_items,
+)
 from ..scanner import ScanError, Scanner
 from .security import (
     MIN_PASSWORD_LENGTH,
@@ -199,6 +206,10 @@ class DryRunRequest(BaseModel):
     dry_run: bool
 
 
+class RuntimeSettingsRequest(BaseModel):
+    settings: dict[str, Any]
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -236,7 +247,6 @@ def create_app(
             logger = get_logger()
             scanner = Scanner(config, rules, database)
             engine = ArchiveEngine(config, rules, database)
-            interval = config.scan.interval_seconds
 
             def worker() -> None:
                 while not stop_event.is_set():
@@ -249,7 +259,8 @@ def create_app(
                         logger.error("扫描错误: %s", exc)
                     except Exception:
                         logger.exception("后台扫描循环异常")
-                    wake_event.wait(interval)
+                    effective_config, _ = effective_config_rules(database, config, rules)
+                    wake_event.wait(effective_config.scan.interval_seconds)
                     wake_event.clear()
 
             worker_thread = threading.Thread(
@@ -357,6 +368,38 @@ def create_app(
         auth = current_auth()
         override_raw = database.get_setting("dry_run")
         download_path = config.paths.download
+        paths = [
+            {
+                "label": "扫描源目录（下载收件箱）",
+                "container": config.paths.download,
+                "env_var": "DOWNLOADS_DIR",
+                "writable": os.access(config.paths.download, os.W_OK),
+            },
+            {
+                "label": "CAT3 归档目录",
+                "container": config.paths.cat3,
+                "env_var": "CAT3_DIR",
+                "writable": os.access(config.paths.cat3, os.W_OK),
+            },
+            {
+                "label": "JAV 归档目录",
+                "container": config.paths.jav,
+                "env_var": "JAV_DIR",
+                "writable": os.access(config.paths.jav, os.W_OK),
+            },
+            {
+                "label": "数据库",
+                "container": config.paths.database,
+                "env_var": "APPDATA_DIR",
+                "writable": os.access(config.paths.database, os.W_OK),
+            },
+            {
+                "label": "日志目录",
+                "container": config.paths.logs,
+                "env_var": "APPDATA_DIR",
+                "writable": os.access(config.paths.logs, os.W_OK),
+            },
+        ]
         return {
             "username": auth["username"],
             "dry_run": effective_dry_run(),
@@ -368,6 +411,50 @@ def create_app(
             "download_writable": os.access(download_path, os.W_OK),
             "min_password_length": MIN_PASSWORD_LENGTH,
             "username_rule": USERNAME_RULE_TEXT,
+            "config_items": settings_items(database, config, rules),
+            "paths": paths,
+            "rules_info": {
+                "container_file": "/app/config/rules.yaml",
+                "host_file": "/vol1/1000/docker/appdata/media-organizer/config/rules.yaml",
+                "note": (
+                    "视频扩展名、忽略后缀、CAT3 发行标签可在「扫描与识别参数」中热更新；"
+                    "JAV 正则/排除标签/权重、CAT3 权重/系列关键词/命名模板等高级规则需修改 "
+                    "rules.yaml 并重启容器。"
+                ),
+            },
+        }
+
+    def wake_worker(request: Request) -> None:
+        wake_event = getattr(request.app.state, "wake_event", None)
+        if wake_event is not None:
+            wake_event.set()
+
+    @app.post("/api/settings/runtime")
+    def update_runtime_settings(
+        payload: RuntimeSettingsRequest,
+        request: Request,
+        user: str = Depends(current_user),
+    ) -> dict[str, Any]:
+        try:
+            save_runtime_settings(database, payload.settings, _now_iso())
+        except RuntimeSettingError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        wake_worker(request)
+        return {
+            "ok": True,
+            "config_items": settings_items(database, config, rules),
+            "dry_run": effective_dry_run(),
+        }
+
+    @app.post("/api/settings/runtime/reset")
+    def reset_runtime_settings_endpoint(
+        request: Request, user: str = Depends(current_user)
+    ) -> dict[str, Any]:
+        reset_runtime_settings(database)
+        wake_worker(request)
+        return {
+            "ok": True,
+            "config_items": settings_items(database, config, rules),
         }
 
     @app.post("/api/settings/dry-run")
@@ -383,9 +470,7 @@ def create_app(
                 ),
             )
         database.set_setting("dry_run", "true" if payload.dry_run else "false", _now_iso())
-        wake_event = getattr(request.app.state, "wake_event", None)
-        if wake_event is not None:
-            wake_event.set()
+        wake_worker(request)
         return {
             "dry_run": bool(payload.dry_run),
             "download_writable": os.access(config.paths.download, os.W_OK),

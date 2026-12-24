@@ -63,17 +63,21 @@ class Analyzer:
     ) -> None:
         self._config = config
         self._rules = rules
-        if probe is None:
-            client = FFprobeClient(
-                rules.scan.ffprobe_executable,
-                rules.scan.ffprobe_timeout_seconds,
-            )
-            probe = client.probe
+        self._custom_probe = probe is not None
         self._probe = probe
 
-    def _sidecar_type(self, name: str) -> str:
+    def _probe_fn(self, rules: Rules) -> ProbeFn:
+        if self._custom_probe and self._probe is not None:
+            return self._probe
+        client = FFprobeClient(
+            rules.scan.ffprobe_executable,
+            rules.scan.ffprobe_timeout_seconds,
+        )
+        return client.probe
+
+    def _sidecar_type(self, name: str, rules: Rules) -> str:
         extension = file_extension(name)
-        scan_rules = self._rules.scan
+        scan_rules = rules.scan
         if extension in scan_rules.subtitle_extensions:
             return "subtitle"
         if extension in scan_rules.image_extensions:
@@ -82,13 +86,22 @@ class Analyzer:
             return "nfo"
         return "other"
 
-    def analyze(self, entry: Path) -> AnalysisResult:
+    def analyze(
+        self,
+        entry: Path,
+        *,
+        config: Optional[AppConfig] = None,
+        rules: Optional[Rules] = None,
+    ) -> AnalysisResult:
+        active_config = config or self._config
+        active_rules = rules or self._rules
+        probe = self._probe_fn(active_rules)
         is_directory = entry.is_dir()
-        snapshots = collect_files(entry, self._rules)
+        snapshots = collect_files(entry, active_rules)
         candidates = [
             snapshot
             for snapshot in snapshots
-            if is_video_candidate(Path(snapshot.path).name, self._rules.video_extensions)
+            if is_video_candidate(Path(snapshot.path).name, active_rules.video_extensions)
         ]
 
         warnings: list[str] = []
@@ -97,7 +110,7 @@ class Analyzer:
         invalid: list[FileSnapshot] = []
 
         for snapshot in candidates:
-            result = self._probe(Path(snapshot.path))
+            result = probe(Path(snapshot.path))
             if result.error:
                 errors.append(f"{snapshot.relative_path}: {result.error}")
             elif result.is_video:
@@ -116,7 +129,7 @@ class Analyzer:
                 file_type = "video_unverified"
                 is_primary = False
             else:
-                file_type = self._sidecar_type(Path(snapshot.path).name)
+                file_type = self._sidecar_type(Path(snapshot.path).name, active_rules)
                 is_primary = False
             file_records.append(
                 AnalysisFileRecord(
@@ -148,7 +161,7 @@ class Analyzer:
             )
 
         classifications = [
-            classify(Path(snapshot.path).name, self._config, self._rules)
+            classify(Path(snapshot.path).name, active_config, active_rules)
             for snapshot in valid
         ]
 

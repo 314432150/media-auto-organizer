@@ -135,8 +135,23 @@ docker compose logs -f --tail=100
   - **媒体条目**：按状态筛选查看所有条目及目标路径/错误信息。
   - **设置**：
     - 运行模式切换（Dry Run ↔ 正式运行）：需下载目录可写（`DOWNLOADS_MODE=rw`）；保存于 `runtime_settings`，重启后仍保留，并立即唤醒后台线程。
+    - 扫描与识别参数（`runtime_settings` 持久化，覆盖 `config.yaml` / `rules.yaml`，保存后唤醒后台线程即时生效，重启仍保留）：
+      - 扫描间隔 `scan_interval_seconds`（1–86400 秒）
+      - 等待稳定 `scan_stable_seconds`（1–86400 秒）
+      - FFprobe 超时 `ffprobe_timeout_seconds`（1–3600 秒）
+      - 忽略隐藏文件/目录 `ignore_hidden`
+      - 自动归档置信度阈值 `auto_archive_threshold`（0.01–1.0）
+      - 启用 JAV 识别 `jav_enabled`；启用 CAT3 识别 `cat3_enabled`
+      - 视频扩展名列表 `video_extensions`
+      - 忽略的临时文件后缀列表 `ignore_extensions`
+      - CAT3 发行/语言标签列表 `cat3_release_tags`
+      - 「恢复默认」会删除以上运行时覆盖（不影响 Dry Run/正式运行模式与账号）。
     - 修改用户名：需验证当前密码；新用户名需为 3-32 位字母、数字、下划线、点或连字符，且不能与当前用户名相同；成功后旧用户名立即失效，其他会话失效，当前页保持登录。
     - 修改登录密码：校验当前密码、最小 8 位、不得与当前密码相同；成功后当前页保持登录，其他会话失效。
+- 目录与高级识别规则边界：
+  - **扫描源目录 / 归档目标目录**（`/downloads`、`/media/CAT3`、`/media/JAV`）来自容器 bind mount，由 `.env` 的 `DOWNLOADS_DIR` / `CAT3_DIR` / `JAV_DIR` 决定；WebUI 仅只读展示容器内路径与可写状态，**不能在运行时直接改写**。需要更换时修改 `.env` 中宿主机路径后执行 `docker compose up -d --force-recreate`；更换下载挂载源后新目录会重新扫描，旧数据库条目按原路径保留。
+  - **文件识别规则**：常用的扩展名、忽略后缀、CAT3 发行/语言标签可在 WebUI 热更新；而 JAV 正则/排除标签/权重、CAT3 权重/系列关键词/命名模板等高级规则仍在 `/app/config/rules.yaml`（宿主机 `/vol1/1000/docker/appdata/media-organizer/config/rules.yaml`）中维护，修改后需重启容器。WebUI 不提供任意正则在线编辑，避免误改导致误识别或正则性能问题。
+  - 安全锁定的项保持只读：`archive.never_overwrite` 恒为 `true`（绝不覆盖）、`archive.preserve_sidecars` 保留伴随文件、`review.enabled` 与路径/时区/数据库等基础设施配置不在 WebUI 实时修改。
 - 忘记密码/用户名重置：停止容器后删除 `web_auth` 表记录（例如 `docker compose run --rm --no-deps media-organizer python -c "import sqlite3; c=sqlite3.connect('/app/data/organizer.sqlite3'); c.execute('DELETE FROM web_auth'); c.commit()"`），重新启动即按 `.env` 的 `WEBUI_USERNAME` / `WEBUI_PASSWORD` 重新初始化用户名和密码。
 - 界面为响应式单页应用（桌面侧栏 + 移动端底部导航 / 底部抽屉），支持浅色/深色系统主题；所有静态资源内置（`/static/*`），不依赖外部 CDN。
 - 安全建议：仅内网使用；如需公网访问请放在 HTTPS 反向代理后，并设置 `WEBUI_COOKIE_SECURE=1`、把 `WEBUI_BIND_ADDR` 设为 `127.0.0.1`（或仅反代可达的地址）。基础认证不包含验证码/双因素，密码请使用随机强口令。

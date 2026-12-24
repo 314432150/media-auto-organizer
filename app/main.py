@@ -59,11 +59,17 @@ def run_loop(
         cycles += 1
         if max_cycles is not None and cycles >= max_cycles:
             break
+        wait_seconds = interval_seconds
+        override_getter = getattr(scanner, "runtime_interval_override", None)
+        if callable(override_getter):
+            override = override_getter()
+            if override is not None:
+                wait_seconds = override
         if stop_event is not None:
-            if stop_event.wait(interval_seconds):
+            if stop_event.wait(wait_seconds):
                 break
         else:
-            sleep_fn(interval_seconds)
+            sleep_fn(wait_seconds)
     return cycles
 
 

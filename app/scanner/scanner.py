@@ -20,6 +20,7 @@ from ..database.schema import (
     ItemStatus,
 )
 from ..models import Decision
+from ..runtime_settings import effective_config_rules
 from ..utils.files import collect_files, is_ignored_name, is_video_candidate
 from .signature import compute_entry_signature
 
@@ -75,14 +76,25 @@ class Scanner:
         self._clock = clock
         self._analyzer = analyzer or Analyzer(config, rules)
 
+    def runtime_interval_override(self) -> Optional[int]:
+        raw = self._db.get_setting("scan_interval_seconds")
+        if raw is None:
+            return None
+        try:
+            value = int(raw)
+        except ValueError:
+            return None
+        return value if value >= 1 else None
+
     def scan_once(self) -> ScanSummary:
         summary = ScanSummary()
         now = float(self._clock())
         now_iso = _to_iso(now)
+        config, rules = effective_config_rules(self._db, self._config, self._rules)
 
         summary.recovered = self._db.recover_incomplete(now_iso)
 
-        download_root = Path(self._config.paths.download)
+        download_root = Path(config.paths.download)
         if not download_root.exists() or not download_root.is_dir():
             raise ScanError(f"下载目录不存在或不是目录: {download_root}")
 
@@ -92,12 +104,12 @@ class Scanner:
             if entry.is_symlink():
                 summary.skipped += 1
                 continue
-            if is_ignored_name(entry.name, self._rules.scan):
+            if is_ignored_name(entry.name, rules.scan):
                 summary.skipped += 1
                 continue
             if entry.is_dir():
                 try:
-                    snapshots = collect_files(entry, self._rules)
+                    snapshots = collect_files(entry, rules)
                 except OSError as exc:
                     summary.skipped += 1
                     summary.events.append(
@@ -105,13 +117,13 @@ class Scanner:
                     )
                     continue
                 if not any(
-                    is_video_candidate(Path(snapshot.path).name, self._rules.video_extensions)
+                    is_video_candidate(Path(snapshot.path).name, rules.video_extensions)
                     for snapshot in snapshots
                 ):
                     summary.skipped += 1
                     continue
             elif entry.is_file():
-                if not is_video_candidate(entry.name, self._rules.video_extensions):
+                if not is_video_candidate(entry.name, rules.video_extensions):
                     summary.skipped += 1
                     continue
             else:
@@ -121,14 +133,16 @@ class Scanner:
             source_path = str(entry)
             seen.add(source_path)
             try:
-                signature = compute_entry_signature(entry, self._rules)
+                signature = compute_entry_signature(entry, rules)
             except OSError as exc:
                 summary.skipped += 1
                 summary.events.append(
                     ScanEvent(source_path, "skipped", "SKIPPED", f"无法计算签名: {exc}")
                 )
                 continue
-            self._process_entry(entry, source_path, signature, now, now_iso, summary)
+            self._process_entry(
+                entry, source_path, signature, now, now_iso, summary, config, rules
+            )
 
         self._fail_missing_active_items(seen, now_iso, summary)
         return summary
@@ -167,6 +181,8 @@ class Scanner:
         now: float,
         now_iso: str,
         summary: ScanSummary,
+        config: AppConfig,
+        rules: Rules,
     ) -> None:
         db = self._db
         item = db.get_item_by_source_path(source_path)
@@ -212,7 +228,7 @@ class Scanner:
         if status == ItemStatus.STABILIZING:
             since_raw = item["signature_since"] or item["updated_at"]
             elapsed = now - _from_iso(since_raw)
-            stable_seconds = self._config.scan.stable_seconds
+            stable_seconds = config.scan.stable_seconds
             if elapsed < stable_seconds:
                 summary.stabilizing += 1
                 summary.events.append(
@@ -227,7 +243,7 @@ class Scanner:
 
             # 再次计算签名，确认等待期间没有变化
             try:
-                recheck = compute_entry_signature(entry, self._rules)
+                recheck = compute_entry_signature(entry, rules)
             except OSError as exc:
                 self._fail_item(item["id"], source_path, str(exc), now_iso, summary)
                 return
@@ -252,7 +268,7 @@ class Scanner:
             )
 
         if status == ItemStatus.READY:
-            self._analyze_ready(entry, item, now_iso, summary)
+            self._analyze_ready(entry, item, now_iso, summary, config, rules)
             return
 
         if status in DONE_STATUSES:
@@ -292,6 +308,8 @@ class Scanner:
         item: dict,
         now_iso: str,
         summary: ScanSummary,
+        config: AppConfig,
+        rules: Rules,
     ) -> None:
         db = self._db
         item_id = int(item["id"])
@@ -299,7 +317,7 @@ class Scanner:
         db.transition_status(item_id, ItemStatus.ANALYZING, now_iso)
 
         try:
-            analysis = self._analyzer.analyze(entry)
+            analysis = self._analyzer.analyze(entry, config=config, rules=rules)
         except FFprobeNotFoundError as exc:
             self._fail_item(
                 item_id, source_path, str(exc), now_iso, summary, operation="ANALYSIS_FAILED"
