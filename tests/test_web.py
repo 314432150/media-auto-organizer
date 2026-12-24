@@ -165,7 +165,9 @@ def test_static_ui_and_unauthenticated_access(env):
     assert "SETTINGS_TABS" in js.text
     assert "data-settings-tab" in js.text
     assert "识别与规则" in js.text
-    assert "renderAdvancedRules" in js.text
+    assert "recognitionSectionHtml" in js.text
+    assert "data-feature-toggle" in js.text
+    assert "syncFeatureVisibility" in js.text
     assert "预览并应用" in js.text
     assert "加分项" in js.text
     assert "当前仅支持" in js.text
@@ -173,6 +175,7 @@ def test_static_ui_and_unauthenticated_access(env):
     assert ".rule-group" in css.text
     assert ".preview-row" in css.text
     assert ".weight-control" in css.text
+    assert ".feature-toggle" in css.text
     assert ".password-toggle" in css.text
     assert ".icon-eye-off" in css.text
 

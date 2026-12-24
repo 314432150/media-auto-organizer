@@ -1481,6 +1481,99 @@ textarea:focus-visible {
   margin-top: 2px;
 }
 
+.feature-head {
+  align-items: center;
+}
+
+.feature-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  cursor: pointer;
+  user-select: none;
+  font-size: 13px;
+}
+
+.feature-toggle-text strong {
+  font-weight: 700;
+}
+
+.feature-toggle input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: 0 0 42px;
+  width: 42px;
+  height: 24px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-3);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.feature-toggle input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: transform 0.15s;
+}
+
+.feature-toggle input[type="checkbox"]:checked {
+  border-color: var(--primary);
+  background: var(--primary);
+}
+
+.feature-toggle input[type="checkbox"]:checked::after {
+  transform: translateX(18px);
+}
+
+.feature-toggle input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.feature-off-note {
+  margin-top: 4px;
+  padding: 12px 14px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.feature-subhead {
+  margin: 0 0 12px;
+}
+
+.feature-subhead:not(:first-child) {
+  margin-top: 18px;
+}
+
+.feature-subhead h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.feature-subhead .hint {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
 .settings-group-head {
   display: flex;
   align-items: center;

@@ -1137,89 +1137,6 @@
     </div>`;
   }
 
-  function renderAdvancedRules(advanced, defaults) {
-    const adv = advanced || {};
-    const def = defaults || {};
-    const naming = adv.naming || {};
-    const jav = adv.jav || {};
-    const cat3 = adv.cat3 || {};
-    const scanRules = adv.scan || {};
-    const javDefaults = def.jav || {};
-    const cat3Defaults = def.cat3 || {};
-    return `
-      <details class="rule-group" open>
-        <summary><span>命名模板</span><small>CAT3 目录与视频基名格式</small></summary>
-        <div class="rule-group-body">
-          <div class="form-grid two">
-            ${renderAdvText('中文命名模板', 'naming.cat3_chinese', naming.cat3_chinese, { help: '可用占位符：{title} 片名、{year} 年份（两者都必须出现）。示例：{title} ({year})、{title} [{year}]、{year} - {title}' })}
-            ${renderAdvText('英文命名模板', 'naming.cat3_english', naming.cat3_english, { help: '可用占位符同上；仅在无中文片名时使用。示例：{title} ({year})、{title} [{year}]' })}
-          </div>
-          <p class="form-hint">当前仅支持 <code>{title}</code> 与 <code>{year}</code> 两个占位符；默认中英文模板均为 <code>{title} ({year})</code>。目录名与视频基名一致，视频扩展名自动保留。</p>
-        </div>
-      </details>
-
-      <details class="rule-group" open>
-        <summary><span>JAV 番号识别规则</span><small>正则、排除标签、号段与置信度权重</small></summary>
-        <div class="rule-group-body">
-          ${renderAdvTextarea('番号正则', 'jav.pattern', jav.pattern, { rows: 3, type: 'text', help: '必须包含命名分组 (?P<label>...) (?P<sep>...) (?P<number>...) (?P<marker>...)；编译时忽略大小写' })}
-          <div class="form-grid three" style="margin-top:14px">
-            ${renderAdvList('后缀标记', 'jav.suffix_markers', jav.suffix_markers, { help: '如 UC / CH / C / U，每行一个' })}
-            ${renderAdvList('排除标签', 'jav.exclude_labels', jav.exclude_labels, { help: '这些字母组合不当作番号，每行一个' })}
-            ${renderAdvList('域名后缀', 'jav.domain_suffixes', jav.domain_suffixes, { help: '候选番号后紧跟这些域名后缀时重罚' })}
-          </div>
-          <div class="form-grid two" style="margin-top:14px">
-            ${renderAdvRanges('排除号段', 'jav.reject_number_ranges', jav.reject_number_ranges, { help: '每行 "最小-最大"，如 1900-2099，避免把年份当番号' })}
-            <div></div>
-          </div>
-          <div class="weight-section-head">
-            <h3 class="subhead">置信度权重</h3>
-            <p class="form-hint">JAV 置信度 = 基础分 + 分隔符加分 + 数字位数加分 + 后缀标记加分 − 短标签/域名扣分（结果限制在 0～1）。建议保持默认，只在与误判相关的证据上微调，并用「预览并应用」验证。</p>
-          </div>
-          ${renderWeightSection('jav', jav.weights, javDefaults.weights, JAV_WEIGHT_POSITIVE, JAV_WEIGHT_NEGATIVE)}
-        </div>
-      </details>
-
-      <details class="rule-group" open>
-        <summary><span>CAT3 标题与年份规则</span><small>年份范围、标签正则/列表、系列规则与权重</small></summary>
-        <div class="rule-group-body">
-          <div class="form-grid two">
-            ${renderAdvText('年份下限', 'cat3.year_min', cat3.year_min, { type: 'number', integer: true, min: 1000, max: 9999, help: '允许识别的最早年份' })}
-            ${renderAdvText('年份上限', 'cat3.year_max', cat3.year_max, { type: 'number', integer: true, min: 1000, max: 9999, help: '允许识别的最晚年份' })}
-          </div>
-          <div class="form-grid two" style="margin-top:14px">
-            ${renderAdvTextarea('标签正则', 'cat3.tag_patterns', (cat3.tag_patterns || []).join('\n'), { rows: 4, help: '每行一个正则（不区分大小写），用于匹配分辨率/编码等标签' })}
-            ${renderAdvList('歧义标签', 'cat3.ambiguous_tags', cat3.ambiguous_tags, { help: '可能属于片名的词；仅在英文片名末尾且剥离后仍保留标题时才剥离' })}
-          </div>
-          <div class="form-grid three" style="margin-top:14px">
-            ${renderAdvList('括号内标签', 'cat3.bracket_tags', cat3.bracket_tags, { help: '出现在括号内时视为标签而非标题' })}
-            ${renderAdvList('系列关键词', 'cat3.series_keywords', cat3.series_keywords, { help: '如 三部曲 / 系列 / 合集' })}
-            ${renderAdvList('系列分隔符', 'cat3.series_separators', cat3.series_separators, { help: '如 ~，每行一个' })}
-          </div>
-          <div class="weight-section-head">
-            <h3 class="subhead">置信度权重</h3>
-            <p class="form-hint">CAT3 置信度 = 命中证据加分 − 异常证据扣分（结果限制在 0～1）；达到「自动归档置信度阈值」且无未解决告警才会自动归档，否则进入人工审核。</p>
-          </div>
-          ${renderWeightSection('cat3', cat3.weights, cat3Defaults.weights, CAT3_WEIGHT_POSITIVE, CAT3_WEIGHT_NEGATIVE)}
-        </div>
-      </details>
-
-      <details class="rule-group" open>
-        <summary><span>扫描与伴随文件识别</span><small>FFprobe 可执行文件与伴随文件扩展名</small></summary>
-        <div class="rule-group-body">
-          <div class="form-grid two">
-            ${renderAdvText('FFprobe 可执行文件', 'scan.ffprobe_executable', scanRules.ffprobe_executable, { help: '默认 ffprobe（镜像内已安装）；也可填绝对路径' })}
-            <div></div>
-          </div>
-          <div class="form-grid three" style="margin-top:14px">
-            ${renderAdvList('字幕扩展名', 'scan.subtitle_extensions', scanRules.subtitle_extensions, { help: '保留为伴随字幕文件' })}
-            ${renderAdvList('图片扩展名', 'scan.image_extensions', scanRules.image_extensions, { help: '封面/图片伴随文件' })}
-            ${renderAdvList('NFO 扩展名', 'scan.nfo_extensions', scanRules.nfo_extensions, { help: '媒体信息文件' })}
-          </div>
-        </div>
-      </details>
-    `;
-  }
-
   function collectRuntimeSettings(root) {
     const values = {};
     $$('[data-config-key]', root).forEach((input) => {
@@ -1344,123 +1261,120 @@
       const toggleClass = dryRun ? 'btn btn-primary' : 'btn btn-outline';
       const toggleDisabled = dryRun && !writable ? 'disabled' : '';
 
-      container.innerHTML = `
-        <div class="settings-tabs" role="tablist" aria-label="设置分类">
-          ${SETTINGS_TABS.map(
-            ([value, label]) => `<button type="button" role="tab" class="settings-tab ${value === activeTab ? 'is-active' : ''}" data-settings-tab="${value}" aria-selected="${value === activeTab}">${escapeHtml(label)}</button>`,
-          ).join('')}
+      const featureToggle = (key, label) => {
+        const item = configMap[key];
+        if (!item) return '';
+        const id = `config-${key}`;
+        const override = item.override ? badge('已覆盖', 'warning') : '';
+        return `<label class="feature-toggle" for="${attr(id)}">
+          <span class="feature-toggle-text"><strong>${escapeHtml(label)}</strong> ${override}</span>
+          <input id="${attr(id)}" type="checkbox" data-config-key="${attr(key)}" data-config-type="bool" data-feature-toggle="${attr(key.replace('_enabled', ''))}" ${item.value ? 'checked' : ''}>
+        </label>`;
+      };
+
+      const adv = advancedRules;
+      const defaults = advancedDefaults;
+      const naming = adv.naming || {};
+      const jav = adv.jav || {};
+      const cat3 = adv.cat3 || {};
+      const scanRules = adv.scan || {};
+      const javDefaults = defaults.jav || {};
+      const cat3Defaults = defaults.cat3 || {};
+
+      const commonRecognitionHtml = `
+        <div class="card panel settings-section">
+          <div class="section-head">
+            <div>
+              <h2>通用识别规则</h2>
+              <p class="hint">自动归档阈值与两类媒体共用的文件过滤；与下方 JAV / CAT3 规则一起预览应用。</p>
+            </div>
+          </div>
+          <div class="form-grid two">
+            ${field('auto_archive_threshold')}
+            ${field('video_extensions')}
+          </div>
+          <div class="form-grid single" style="margin-top:14px">
+            ${field('ignore_extensions')}
+          </div>
+        </div>`;
+
+      const javBodyHtml = `
+        <div class="feature-subhead">
+          <h3>番号匹配</h3>
+          <p class="hint">正则匹配出候选番号后，再经过标签过滤、号段排除和域名惩罚。</p>
         </div>
-        <div class="settings-panes">
-          <section class="settings-pane" data-settings-pane="general" ${activeTab === 'general' ? '' : 'hidden'}>
-            <div class="card panel settings-section">
-              <div class="section-head">
-                <div>
-                  <h2>运行模式</h2>
-                  <p class="hint">控制归档引擎是仅演练，还是真实移动/重命名媒体文件。</p>
-                </div>
-                ${modeBadge}
-              </div>
-              <div class="mode-banner">
-                ${dryRun
-                  ? '当前为 <strong>Dry Run 演练</strong>：只生成目标路径与 SHA-256 计划，不移动任何文件。'
-                  : '当前为 <strong>正式运行</strong>：新分类通过的条目（以及已有 DRY_RUN 条目）会真实归档移动。'}
-              </div>
-              <div class="settings-inline">
-                <p class="settings-desc">
-                  ${dryRun
-                    ? '切换后会立即唤醒后台扫描线程，已有 DRY_RUN 条目也会在安全检查通过后开始真实归档。建议切换前先备份 appdata 与数据库。'
-                    : '如需回到只演练不移动文件的状态，可随时切回 Dry Run；已归档的条目不会被回滚。'}
-                </p>
-                <div class="settings-actions" style="margin-top:0">
-                  <button id="toggle-mode-btn" class="${toggleClass}" type="button" ${toggleDisabled}>${escapeHtml(toggleLabel)}</button>
-                </div>
-              </div>
-              ${!writable ? `<p class="form-error">下载目录当前不可写（${escapeHtml(data.download_path)}），无法切换为正式运行。请确认 .env 的 DOWNLOADS_MODE=rw 且目录已挂载，再重建容器。</p>` : ''}
-            </div>
+        ${renderAdvTextarea('番号正则', 'jav.pattern', jav.pattern, { rows: 3, type: 'text', help: '必须包含命名分组 (?P<label>...) (?P<sep>...) (?P<number>...) (?P<marker>...)；编译时忽略大小写' })}
+        <div class="form-grid three" style="margin-top:14px">
+          ${renderAdvList('后缀标记', 'jav.suffix_markers', jav.suffix_markers, { help: '如 UC / CH / C / U，每行一个' })}
+          ${renderAdvList('排除标签', 'jav.exclude_labels', jav.exclude_labels, { help: '这些字母组合不当作番号，每行一个' })}
+          ${renderAdvList('域名后缀', 'jav.domain_suffixes', jav.domain_suffixes, { help: '候选番号后紧跟这些域名后缀时重罚' })}
+        </div>
+        <div class="form-grid two" style="margin-top:14px">
+          ${renderAdvRanges('排除号段', 'jav.reject_number_ranges', jav.reject_number_ranges, { help: '每行 "最小-最大"，如 1900-2099，避免把年份当番号' })}
+          <div></div>
+        </div>
+        <div class="weight-section-head">
+          <h3 class="subhead">置信度权重</h3>
+          <p class="form-hint">JAV 置信度 = 基础分 + 分隔符加分 + 数字位数加分 + 后缀标记加分 − 短标签/域名扣分（结果限制在 0～1）。建议保持默认，只在与误判相关的证据上微调，并用「预览并应用」验证。</p>
+        </div>
+        ${renderWeightSection('jav', jav.weights, javDefaults.weights, JAV_WEIGHT_POSITIVE, JAV_WEIGHT_NEGATIVE)}`;
 
-            <div class="card panel settings-section">
-              <div class="section-head">
-                <div>
-                  <h2>扫描调度</h2>
-                  <p class="hint">控制后台轮询周期与文件稳定等待时间，保存后下一周期立即生效。</p>
-                </div>
-              </div>
-              <div class="form-grid two">
-                ${field('scan_interval_seconds')}
-                ${field('scan_stable_seconds')}
-              </div>
-            </div>
+      const cat3BodyHtml = `
+        <div class="feature-subhead">
+          <h3>命名模板</h3>
+          <p class="hint">目录名与视频基名使用同一模板结果，视频扩展名自动保留。</p>
+        </div>
+        <div class="form-grid two">
+          ${renderAdvText('中文命名模板', 'naming.cat3_chinese', naming.cat3_chinese, { help: '可用占位符：{title} 片名、{year} 年份（两者都必须出现）。示例：{title} ({year})、{title} [{year}]、{year} - {title}' })}
+          ${renderAdvText('英文命名模板', 'naming.cat3_english', naming.cat3_english, { help: '可用占位符同上；仅在无中文片名时使用。示例：{title} ({year})、{title} [{year}]' })}
+        </div>
+        <p class="form-hint">当前仅支持 <code>{title}</code> 与 <code>{year}</code> 两个占位符；默认中英文模板均为 <code>{title} ({year})</code>。</p>
 
-            <div class="card panel settings-section">
-              <div class="section-head">
-                <div>
-                  <h2>探测与过滤</h2>
-                  <p class="hint">视频流探测超时以及隐藏文件/目录的过滤策略。</p>
-                </div>
-              </div>
-              <div class="form-grid two">
-                ${field('ffprobe_timeout_seconds')}
-                ${field('ignore_hidden')}
-              </div>
-            </div>
+        <div class="feature-subhead" style="margin-top:18px">
+          <h3>标题与年份提取</h3>
+          <p class="hint">年份范围、标签匹配与中英文标题结构规则。</p>
+        </div>
+        <div class="form-grid two">
+          ${renderAdvText('年份下限', 'cat3.year_min', cat3.year_min, { type: 'number', integer: true, min: 1000, max: 9999, help: '允许识别的最早年份' })}
+          ${renderAdvText('年份上限', 'cat3.year_max', cat3.year_max, { type: 'number', integer: true, min: 1000, max: 9999, help: '允许识别的最晚年份' })}
+        </div>
+        <div class="form-grid two" style="margin-top:14px">
+          ${renderAdvTextarea('标签正则', 'cat3.tag_patterns', (cat3.tag_patterns || []).join('\n'), { rows: 4, help: '每行一个正则（不区分大小写），用于匹配分辨率/编码等标签' })}
+          ${renderAdvList('歧义标签', 'cat3.ambiguous_tags', cat3.ambiguous_tags, { help: '可能属于片名的词；仅在英文片名末尾且剥离后仍保留标题时才剥离' })}
+        </div>
+        <div class="form-grid three" style="margin-top:14px">
+          ${renderAdvList('括号内标签', 'cat3.bracket_tags', cat3.bracket_tags, { help: '出现在括号内时视为标签而非标题' })}
+          ${renderAdvList('系列关键词', 'cat3.series_keywords', cat3.series_keywords, { help: '如 三部曲 / 系列 / 合集' })}
+          ${renderAdvList('系列分隔符', 'cat3.series_separators', cat3.series_separators, { help: '如 ~，每行一个' })}
+        </div>
 
-            <p class="form-error runtime-error" role="alert" hidden></p>
-            <div class="settings-pane-actions">
-              <button class="btn btn-outline btn-sm" type="button" data-runtime-reset>恢复默认</button>
-              <button class="btn btn-primary btn-sm" type="button" data-runtime-save>保存参数</button>
-            </div>
-          </section>
+        <div class="feature-subhead" style="margin-top:18px">
+          <h3>发行与语言标签</h3>
+          <p class="hint">出现在年份之后或独立片段时按发行/语言标签清理，避免进入片名。</p>
+        </div>
+        <div class="form-grid single">
+          ${field('cat3_release_tags')}
+        </div>
 
-          <section class="settings-pane" data-settings-pane="recognition" ${activeTab === 'recognition' ? '' : 'hidden'}>
-            <div class="card panel settings-section">
-              <div class="section-head">
-                <div>
-                  <h2>分类决策</h2>
-                  <p class="hint">控制自动归档阈值以及 JAV / CAT3 类型识别开关。</p>
-                </div>
-              </div>
-              <div class="form-grid three">
-                ${field('auto_archive_threshold')}
-                ${field('jav_enabled')}
-                ${field('cat3_enabled')}
-              </div>
-            </div>
+        <div class="weight-section-head">
+          <h3 class="subhead">置信度权重</h3>
+          <p class="form-hint">CAT3 置信度 = 命中证据加分 − 异常证据扣分（结果限制在 0～1）；达到「自动归档置信度阈值」且无未解决告警才会自动归档，否则进入人工审核。</p>
+        </div>
+        ${renderWeightSection('cat3', cat3.weights, cat3Defaults.weights, CAT3_WEIGHT_POSITIVE, CAT3_WEIGHT_NEGATIVE)}`;
 
-            <div class="card panel settings-section">
-              <div class="section-head">
-                <div>
-                  <h2>基础识别规则</h2>
-                  <p class="hint">每行一项或逗号分隔；修改后统一通过下方「预览并应用」确认。</p>
-                </div>
-              </div>
-              <div class="form-grid two">
-                ${field('video_extensions')}
-                ${field('ignore_extensions')}
-              </div>
-              <div class="form-grid single" style="margin-top:14px">
-                ${field('cat3_release_tags')}
-              </div>
-            </div>
+      const scanBodyHtml = `
+        <div class="form-grid two">
+          ${field('ffprobe_timeout_seconds')}
+          ${renderAdvText('FFprobe 可执行文件', 'scan.ffprobe_executable', scanRules.ffprobe_executable, { help: '默认 ffprobe（镜像内已安装）；也可填绝对路径' })}
+        </div>
+        <div class="form-grid three" style="margin-top:14px">
+          ${renderAdvList('字幕扩展名', 'scan.subtitle_extensions', scanRules.subtitle_extensions, { help: '保留为伴随字幕文件' })}
+          ${renderAdvList('图片扩展名', 'scan.image_extensions', scanRules.image_extensions, { help: '封面/图片伴随文件' })}
+          ${renderAdvList('NFO 扩展名', 'scan.nfo_extensions', scanRules.nfo_extensions, { help: '媒体信息文件' })}
+        </div>`;
 
-            <div class="settings-group-head">
-              <div>
-                <h2>高级规则</h2>
-                <p class="hint">命名模板、JAV/CAT3 正则与权重、FFprobe 与伴随文件扩展名。修改后与基础规则一起预览。</p>
-              </div>
-            </div>
-            <div class="settings-advanced-intro">
-              高级规则会直接影响所有新分析条目的识别与命名。修改后请先点击「预览并应用」，查看样本在当前规则与应用后规则下的分类差异，再确认保存；建议不要随意修改正则与权重。
-            </div>
-            ${advancedHtml}
-
-            <p class="form-hint">基础与高级规则会一起进入预览；确认前不会写入运行时设置。</p>
-            <p class="form-error runtime-error" role="alert" hidden></p>
-            <div class="settings-pane-actions">
-              <button class="btn btn-outline btn-sm" type="button" data-runtime-reset>恢复基础默认</button>
-              <button class="btn btn-outline btn-sm" type="button" data-advanced-reset>恢复高级默认</button>
-              <button class="btn btn-primary btn-sm" type="button" data-recognition-preview>预览并应用</button>
-            </div>
-          </section>
+      const recognitionSectionHtml = `
+          ${recognitionSectionHtml}
 
           <section class="settings-pane" data-settings-pane="account" ${activeTab === 'account' ? '' : 'hidden'}>
             <div class="settings-columns two">
@@ -1596,6 +1510,7 @@
       const runtimeSaveButtons = $$('[data-runtime-save]', container);
       const runtimeResetButtons = $$('[data-runtime-reset]', container);
       const advancedResetButtons = $$('[data-advanced-reset]', container);
+      const resetAllButtons = $$('[data-recognition-reset-all]', container);
       const previewButtons = $$('[data-recognition-preview]', container);
       const runtimeErrorNodes = $$('.runtime-error', container);
       const setRuntimeError = (message) => {
@@ -1611,6 +1526,7 @@
         });
         runtimeResetButtons.forEach((button) => { button.disabled = busy; });
         advancedResetButtons.forEach((button) => { button.disabled = busy; });
+        resetAllButtons.forEach((button) => { button.disabled = busy; });
         previewButtons.forEach((button) => { button.disabled = busy; });
       };
 
@@ -1685,6 +1601,40 @@
           openRecognitionPreview(draft);
         });
       });
+
+      resetAllButtons.forEach((button) => {
+        button.addEventListener('click', async () => {
+          if (!window.confirm('确认恢复所有识别与规则设置为默认值？（包含通用规则、JAV/CAT3 规则与探测伴随文件；不影响运行模式和账号）')) return;
+          setRuntimeBusy(true);
+          try {
+            await api('/api/settings/runtime/reset', { method: 'POST' });
+            await api('/api/settings/advanced/reset', { method: 'POST' });
+            toast('已恢复全部识别与规则默认设置', 'success');
+            await refreshOverviewQuiet();
+            await loadSettings();
+          } catch (err) {
+            if (err.status !== 401) toast(err.message || '恢复失败', 'error');
+            setRuntimeBusy(false);
+          }
+        });
+      });
+
+      const syncFeatureVisibility = () => {
+        $$('[data-feature-toggle]', container).forEach((input) => {
+          const feature = input.dataset.featureToggle;
+          const enabled = input.checked;
+          const body = $(`[data-feature-body="${feature}"]`, container);
+          const offNote = $(`[data-feature-off="${feature}"]`, container);
+          const card = input.closest('.feature-card');
+          if (body) body.hidden = !enabled;
+          if (offNote) offNote.hidden = enabled;
+          if (card) card.classList.toggle('is-disabled', !enabled);
+        });
+      };
+      $$('[data-feature-toggle]', container).forEach((input) => {
+        input.addEventListener('change', syncFeatureVisibility);
+      });
+      syncFeatureVisibility();
 
       const usernameForm = byId('username-form');
       if (usernameForm) {
