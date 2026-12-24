@@ -36,6 +36,7 @@ from app.utils.files import is_ignored_name
         "movie.mp4.xltd.cfg",
         "movie.mp4.td",
         "movie.mp4.td.cfg",
+        "movie.mp4.xlinfo",
         # FlashGet
         "movie.mp4.jc!",
         "movie.mp4.jcd",

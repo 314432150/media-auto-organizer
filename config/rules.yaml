@@ -45,11 +45,12 @@ scan:
     - .aria2
     - .part.met
     - .torrent
-    # 迅雷
+    # 迅雷（含云盘缓存元数据 .xlinfo）
     - .xltd
     - .xltd.cfg
     - .td
     - .td.cfg
+    - .xlinfo
     # 网际快车 FlashGet
     - .jc!
     - .jcd
