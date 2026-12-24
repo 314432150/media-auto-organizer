@@ -107,8 +107,14 @@ class ArchiveEngine:
             self._process_item(item, now_iso, summary)
         return summary
 
-    def archive_item(self, item_id: int) -> ArchiveSummary:
-        """只处理指定条目的归档/Dry Run（用于人工审核通过后的安全归档）。"""
+    def archive_item(
+        self, item_id: int, *, allow_existing_target_dir: bool = False
+    ) -> ArchiveSummary:
+        """只处理指定条目的归档/Dry Run（用于人工审核通过后的安全归档）。
+
+        allow_existing_target_dir=True 仅用于人工审核通过：允许复用已存在的
+        目标目录（保留其中文件），但目标文件本身仍严禁覆盖。
+        """
 
         now_iso = _to_iso(float(self._clock()))
         dry_run = self._effective_dry_run()
@@ -123,13 +129,23 @@ class ArchiveEngine:
         )
         if ItemStatus(item["status"]) not in allowed:
             return summary
-        self._process_item(item, now_iso, summary)
+        self._process_item(
+            item,
+            now_iso,
+            summary,
+            allow_existing_target_dir=allow_existing_target_dir,
+        )
         return summary
 
     # ------------------------------------------------------------ 单条处理
 
     def _process_item(
-        self, item: dict, now_iso: str, summary: ArchiveSummary
+        self,
+        item: dict,
+        now_iso: str,
+        summary: ArchiveSummary,
+        *,
+        allow_existing_target_dir: bool = False,
     ) -> None:
         db = self._db
         item_id = int(item["id"])
@@ -158,9 +174,13 @@ class ArchiveEngine:
             self._review(item, now_iso, summary, str(exc))
             return
 
-        # 1. 目标冲突保护（目录/文件已存在一律人工审核，绝不覆盖）
+        # 1. 目标冲突保护：目标目录已存在默认转人工审核；
+        # 人工审核明确通过后允许复用已有目录（保留其中现有文件），
+        # 但下方目标文件已存在检查仍严格执行，绝不覆盖任何文件。
         for plan in plans:
             if plan.target_folder.exists():
+                if allow_existing_target_dir and plan.target_folder.is_dir():
+                    continue
                 self._review(
                     item,
                     now_iso,

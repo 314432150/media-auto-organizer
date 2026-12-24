@@ -321,7 +321,7 @@ def test_approve_denied_when_source_changed(env, clock, capsys):
     assert "REVIEW_INVALIDATED" in ops
 
 
-def test_approve_cannot_bypass_target_conflict_safety(env, clock, capsys):
+def test_approve_reuses_existing_target_directory_without_overwriting(env, clock, capsys):
     item, task, video = _prepare_review_item(env, clock)
     assert (
         cli.main(
@@ -351,18 +351,52 @@ def test_approve_cannot_bypass_target_conflict_safety(env, clock, capsys):
         == 0
     )
     payload = json.loads(capsys.readouterr().out)
+    assert payload["item_status"] == ItemStatus.ARCHIVED.value
+    assert payload["summary"]["archived"] == 1
+    assert not video.exists()
+    assert existing_note.read_bytes() == b"keep"
+    assert (existing_folder / "愛神 (2006).mp4").is_file()
+    assert env.database.get_review_task(task["id"])["status"] == "APPROVED"
+    assert not env.database.list_review_tasks(item["id"], status="PENDING")
+
+
+def test_approve_still_refuses_existing_target_file(env, clock, capsys):
+    item, task, video = _prepare_review_item(env, clock)
+    assert (
+        cli.main(
+            ["review", "edit", str(task["id"]), "--year", "2006", *_base_args(env)]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    existing_folder = env.cat3 / "愛神 (2006)"
+    existing_folder.mkdir()
+    existing_target = _write(existing_folder / "愛神 (2006).mp4", b"old-target")
+
+    config_file = _config_file(env, dry_run=False)
+    assert (
+        cli.main(
+            [
+                "review",
+                "approve",
+                str(task["id"]),
+                "--config",
+                str(config_file),
+                "--rules",
+                str(env.rules_path),
+                "--json",
+            ]
+        )
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
     assert payload["item_status"] == ItemStatus.REVIEW_REQUIRED.value
     assert payload["summary"]["review_required"] == 1
     assert video.exists()
-    assert existing_note.read_bytes() == b"keep"
-    assert not (existing_folder / "愛神 (2006).mp4").exists()
-
-    # 原任务 APPROVED，但引擎按安全检查生成了新的待审核任务
-    assert env.database.get_review_task(task["id"])["status"] == "APPROVED"
+    assert existing_target.read_bytes() == b"old-target"
     pending = env.database.list_review_tasks(item["id"], status="PENDING")
     assert len(pending) == 1
-    assert "目标目录已存在" in pending[0]["reason"]
-    assert pending[0]["id"] != task["id"]
+    assert "目标文件已存在" in pending[0]["reason"]
 
 
 def test_edit_invalid_year_and_clear_year_errors(env, clock, capsys):
