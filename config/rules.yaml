@@ -1,0 +1,171 @@
+# 识别规则配置。修改后请运行 pytest 验证。
+# 注意：正则与标签均按「词边界/整体匹配」使用，不做无条件子串删除。
+
+naming:
+  # 目录名与视频文件基名共用同一模板；{title} / {year} 为占位符
+  cat3_chinese: "{title} ({year})"
+  cat3_english: "{title} ({year})"
+
+video_extensions:
+  - mp4
+  - mkv
+  - avi
+  - wmv
+  - mov
+  - m4v
+  - ts
+  - m2ts
+  - flv
+  - webm
+  - rmvb
+  - mpg
+  - mpeg
+
+jav:
+  # 命名分组 label / sep / number 必须存在；marker 为可选附加标记（如 UC / CH / C）
+  # 编译时固定使用 re.IGNORECASE
+  pattern: '(?<![A-Za-z0-9])(?P<label>[A-Za-z]{2,6})(?P<sep>[-_ ]?)(?P<number>[0-9]{2,5})(?:[-_]?(?P<marker>uc|ch|c|u))?(?![A-Za-z0-9])'
+  suffix_markers:
+    - UC
+    - CH
+    - C
+    - U
+  # 这些字母组合不视为番号标签（编码/来源等）
+  exclude_labels:
+    - H
+    - X
+    - HD
+    - FHD
+    - UHD
+    - HDR
+    - WEB
+    - RIP
+    - MP
+    - MPG
+    - MPEG
+    - AV
+    - AVC
+    - HVC
+    - HEVC
+    - VP
+    - DD
+    - DDP
+    - AAC
+    - AC
+    - EAC
+    - DTS
+    - XVID
+    - DIVX
+  # 候选番号后紧跟 .vip / .com 等域名后缀时重罚，避免把域名前缀当番号
+  domain_suffixes:
+    - vip
+    - com
+    - net
+    - org
+    - cc
+    - xyz
+    - io
+    - me
+    - tv
+    - top
+    - info
+  # 落在这些数值区间的数字不当作番号（避免把年份当番号）
+  reject_number_ranges:
+    - [1900, 2099]
+  weights:
+    base: 0.45
+    separator_hyphen: 0.30
+    separator_underscore: 0.28
+    separator_space: 0.18
+    separator_none: 0.05
+    number_length_3_4: 0.15
+    number_length_other: 0.08
+    suffix_marker: 0.03
+    short_label_no_separator_penalty: 0.10
+    domain_penalty: 0.25
+
+cat3:
+  year_min: 1900
+  year_max: 2099
+  # 出现在年份之后（或作为独立段）时视为发行标签
+  release_tags:
+    - 2160p
+    - 1080p
+    - 1080i
+    - 720p
+    - 480p
+    - BluRay
+    - BDRip
+    - BRRip
+    - WEB-DL
+    - WEBRip
+    - HDTV
+    - UNCUT
+    - H264
+    - H265
+    - X264
+    - X265
+    - HEVC
+    - AV1
+    - AAC
+    - AC3
+    - DTS
+    - 10bit
+    - CMCT
+    - CHS
+    - CHT
+    - Japanese
+    - Chinese
+    - 中文字幕
+    - 完整未删节
+  # 额外匹配的标签正则（全小写比较）
+  tag_patterns:
+    - '^(?:hd|fhd|uhd)?(?:2160|1080|720|480)[pi]$'
+    - '^[xh]26[45]$'
+    - '^[0-9]{1,2}bit$'
+    - '^(?:bluray|bdrip|brrip|webrip|web-dl|hdtv|remux)$'
+  # 这些词可能是片名的一部分：只有在英文片名「尾部」且剥离后仍保留足够标题词时才剥离
+  ambiguous_tags:
+    - UNCUT
+    - HD
+    - UHD
+    - HDR
+    - Japanese
+    - Chinese
+  # 括号内出现这些词时视为标签而不是标题
+  bracket_tags:
+    - 中文字幕
+    - 中文
+    - 中字
+    - 简繁字幕
+    - 双语字幕
+    - 完整未删节
+    - 未删减
+    - 完整版
+    - 无码
+    - 无修正
+    - 高清
+    - 蓝光
+    - 纯净版
+  # 系列前缀：`性愛三部曲~愛神` 中 `~` 左侧含系列关键字时截断，仅保留 `~` 右侧
+  series_keywords:
+    - 三部曲
+    - 二部曲
+    - 四部曲
+    - 系列
+    - 合集
+    - 全集
+  series_separators:
+    - "~"
+  # 置信度权重（由实际识别证据累加，禁止统一赋高分）
+  weights:
+    title_found: 0.40
+    both_titles_corroborated: 0.10
+    year_unique: 0.35
+    clean_structure: 0.10
+    series_prefix_penalty: 0.05
+    multiple_year_penalty: 0.15
+    unresolved_after_year_penalty: 0.10
+    tag_retained_in_title_penalty: 0.10
+    title_order_penalty: 0.05
+    title_sanitized_penalty: 0.05

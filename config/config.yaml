@@ -1,0 +1,27 @@
+general:
+  timezone: Asia/Shanghai
+  dry_run: true
+
+paths:
+  download: /downloads
+  cat3: /media/CAT3
+  jav: /media/JAV
+  database: /app/data/organizer.sqlite3
+  logs: /app/logs
+
+scan:
+  interval_seconds: 60
+  stable_seconds: 300
+
+classification:
+  auto_archive_threshold: 0.85
+  jav_enabled: true
+  cat3_enabled: true
+
+archive:
+  never_overwrite: true
+  verify_sha256: true
+  preserve_sidecars: true
+
+review:
+  enabled: true
