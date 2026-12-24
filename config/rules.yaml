@@ -31,6 +31,10 @@ scan:
     - .tmp
     - .torrent
     - .aria2
+    - .xltd
+    - .xltd.cfg
+    - .td
+    - .td.cfg
   ffprobe_executable: ffprobe
   ffprobe_timeout_seconds: 30
   subtitle_extensions:

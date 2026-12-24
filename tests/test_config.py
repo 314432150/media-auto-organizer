@@ -170,6 +170,10 @@ def test_scan_rules_loaded(rules_path):
     assert rules.scan.ignore_hidden is True
     assert ".part" in rules.scan.ignore_extensions
     assert ".!qb" in rules.scan.ignore_extensions
+    assert ".xltd" in rules.scan.ignore_extensions
+    assert ".xltd.cfg" in rules.scan.ignore_extensions
+    assert ".td" in rules.scan.ignore_extensions
+    assert ".td.cfg" in rules.scan.ignore_extensions
     assert rules.scan.ffprobe_executable == "ffprobe"
     assert rules.scan.ffprobe_timeout_seconds == 30
     assert "srt" in rules.scan.subtitle_extensions

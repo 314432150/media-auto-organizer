@@ -112,6 +112,10 @@ def test_signature_change_resets_stability_timer(env, clock):
 def test_ignored_hidden_and_non_video_entries_skipped(env, clock):
     _write(env.download / ".hidden.mp4")
     _write(env.download / "movie.mp4.part")
+    _write(env.download / "thunder.mp4.xltd")
+    _write(env.download / "thunder.mp4.xltd.cfg")
+    _write(env.download / "thunder2.mp4.td")
+    _write(env.download / "thunder2.mp4.td.cfg")
     _write(env.download / "notes.txt")
     _write(env.download / "only_text" / "readme.txt")
     _write(env.download / "only_tmp" / "movie.mp4.part")
@@ -120,8 +124,32 @@ def test_ignored_hidden_and_non_video_entries_skipped(env, clock):
     scanner = _make_scanner(env, clock)
     summary = _scan(scanner)
     assert summary.new_items == 0
-    assert summary.skipped == 5
+    assert summary.skipped == 9
     assert env.database.list_items_by_statuses(list(ItemStatus)) == []
+
+
+def test_thunder_temp_file_ignored_until_final_video_appears(env, clock):
+    directory = env.download / "thunder-download"
+    _write(directory / "SSNI-378-UC.mp4.xltd", b"partial")
+    _write(directory / "SSNI-378-UC.mp4.xltd.cfg", b"cfg")
+    scanner = _make_scanner(env, clock)
+
+    summary = _scan(scanner)
+    assert summary.new_items == 0
+    assert summary.skipped == 1
+
+    # 迅雷完成后重命名为正式文件
+    _write(directory / "SSNI-378-UC.mp4", b"complete-video")
+    (directory / "SSNI-378-UC.mp4.xltd").unlink()
+    (directory / "SSNI-378-UC.mp4.xltd.cfg").unlink()
+    summary = _scan(scanner)
+    assert summary.new_items == 1
+    clock.advance(STABLE)
+    summary = _scan(scanner)
+    assert summary.classified == 1
+    item = env.database.get_item_by_source_path(str(directory))
+    assert item["media_code"] == "SSNI-378"
+    assert item["status"] == ItemStatus.CLASSIFIED.value
 
 
 def test_directory_with_sidecars_classified_and_directories_tracked(env, clock):
