@@ -1057,6 +1057,53 @@
     ['title_sanitized_penalty', '标题清洗扣分', '标题因非法字符被清洗修改时扣分'],
   ];
 
+  function renderAdvText(label, path, value, options) {
+    const opts = options || {};
+    const help = opts.help ? `<small>${escapeHtml(opts.help)}</small>` : '';
+    const isNumber = opts.type === 'number';
+    const numberAttrs = isNumber
+      ? `inputmode="decimal" step="${opts.step !== undefined ? attr(opts.step) : 'any'}" ${opts.min !== undefined ? `min="${attr(opts.min)}"` : ''} ${opts.max !== undefined ? `max="${attr(opts.max)}"` : ''}`
+      : '';
+    return `<label class="field ${opts.full ? 'field-full' : ''}">
+      <span>${escapeHtml(label)}</span>
+      <input type="${isNumber ? 'number' : 'text'}" ${numberAttrs} autocomplete="off" spellcheck="false" data-adv-path="${attr(path)}" data-adv-type="${isNumber ? (opts.integer ? 'int' : 'float') : 'text'}" value="${attr(value === undefined || value === null ? '' : value)}">
+      ${help}
+    </label>`;
+  }
+
+  function renderAdvTextarea(label, path, value, options) {
+    const opts = options || {};
+    const rows = opts.rows || 4;
+    const help = opts.help ? `<small>${escapeHtml(opts.help)}</small>` : '';
+    const mono = opts.mono === false ? '' : ' mono';
+    return `<label class="field ${opts.full !== false ? 'field-full' : ''}">
+      <span>${escapeHtml(label)}</span>
+      <textarea rows="${rows}" class="${mono.trim()}" spellcheck="false" data-adv-path="${attr(path)}" data-adv-type="${opts.type || 'list'}">${escapeHtml(value || '')}</textarea>
+      ${help}
+    </label>`;
+  }
+
+  function renderAdvList(label, path, values, options) {
+    const opts = options || {};
+    return renderAdvTextarea(label, path, (values || []).join('\n'), {
+      rows: opts.rows || 4,
+      help: opts.help,
+      type: 'list',
+      full: opts.full,
+    });
+  }
+
+  function renderAdvRanges(label, path, ranges, options) {
+    const opts = options || {};
+    const text = (ranges || []).map((pair) => `${pair[0]}-${pair[1]}`).join('\n');
+    return renderAdvTextarea(label, path, text, {
+      rows: opts.rows || 3,
+      help: opts.help,
+      type: 'ranges',
+      full: opts.full,
+    });
+  }
+
   function renderAdvWeights(group, weights, defaults, entries) {
     const current = weights || {};
     const base = defaults || {};
