@@ -1119,7 +1119,7 @@
             <span class="weight-default">默认 ${escapeHtml(defaultValue)}</span>
           </div>
           <div class="weight-control">
-            <input type="range" min="0" max="1" step="0.05" value="${attr(value)}" data-weight-range="${attr(group)}.weights.${attr(key)}" aria-label="${attr(label)} 权重滑块">
+            <input type="range" min="0" max="1" step="0.01" value="${attr(value)}" data-weight-range="${attr(group)}.weights.${attr(key)}" aria-label="${attr(label)} 权重滑块">
             <input id="${attr(inputId)}" type="number" inputmode="decimal" step="0.01" min="0" max="1" data-adv-path="${attr(group)}.weights.${attr(key)}" data-adv-type="float" value="${attr(value)}">
           </div>
           <small>${escapeHtml(help)}</small>
