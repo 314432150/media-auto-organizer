@@ -1587,7 +1587,7 @@
                 <input id="quick-test-name" class="mono" type="text" spellcheck="false" autocomplete="off" placeholder="例如 [戏梦巴黎].The.Dreamers.2003.UNCUT.BluRay.720p.x264.AC3-CMCT.mkv">
                 <button id="quick-test-btn" class="btn btn-primary btn-sm" type="button">${currentTmdbEnabled ? '在线测试' : '测试识别'}</button>
               </div>
-              <p id="quick-test-status" class="quick-test-status" hidden></p>
+              <p id="quick-test-status" class="quick-test-status" aria-live="polite" aria-hidden="true"></p>
               <div id="quick-test-result" class="quick-test-result" hidden></div>
             </div>
 
@@ -1984,11 +1984,15 @@
       let quickTestController = null;
       let lastQuickTestQuery = '';
 
-      const onlineButtonLabel = () => (currentTmdbEnabled ? '在线测试' : '测试识别');
       const setQuickTestStatus = (message) => {
         if (!quickTestStatus) return;
         quickTestStatus.textContent = message || '';
-        quickTestStatus.hidden = !message;
+        quickTestStatus.classList.toggle('is-visible', Boolean(message));
+        quickTestStatus.setAttribute('aria-hidden', message ? 'false' : 'true');
+      };
+      const setQuickTestBusy = (busy) => {
+        quickTestBtn.disabled = busy;
+        quickTestBtn.classList.toggle('is-loading', busy);
       };
 
       const renderQuickTestResult = (row) => {
@@ -2006,6 +2010,7 @@
             ${previewResultHtml(row.after)}
           </div>
         </div>`;
+        quickTestResult.classList.remove('is-updating');
         quickTestResult.hidden = false;
       };
 
@@ -2018,8 +2023,8 @@
         setQuickTestStatus('');
         quickTestResult.hidden = true;
         quickTestResult.innerHTML = '';
-        quickTestBtn.disabled = false;
-        quickTestBtn.textContent = onlineButtonLabel();
+        quickTestResult.classList.remove('is-updating');
+        setQuickTestBusy(false);
       };
 
       const cancelQuickTestPending = () => {
@@ -2031,8 +2036,7 @@
           quickTestController.abort();
           quickTestController = null;
         }
-        quickTestBtn.disabled = false;
-        quickTestBtn.textContent = onlineButtonLabel();
+        setQuickTestBusy(false);
       };
 
       const executeQuickTest = async (force) => {
@@ -2060,9 +2064,8 @@
         const controller = new AbortController();
         quickTestController = controller;
         lastQuickTestQuery = name;
-        quickTestResult.hidden = true;
-        quickTestBtn.disabled = true;
-        quickTestBtn.textContent = '测试中…';
+        quickTestResult.classList.add('is-updating');
+        setQuickTestBusy(true);
         setQuickTestStatus(currentTmdbEnabled ? '正在查询 TMDB…' : '正在识别…');
         try {
           const preview = await api('/api/settings/recognition/preview', {
@@ -2082,14 +2085,14 @@
           if (err.name === 'AbortError' || controller.signal.aborted) return;
           lastQuickTestQuery = '';
           if (err.status !== 401) {
+            quickTestResult.classList.remove('is-updating');
             quickTestResult.innerHTML = `<p class="form-error">${escapeHtml(err.message || '测试失败')}</p>`;
             quickTestResult.hidden = false;
           }
         } finally {
           if (quickTestController === controller) {
             quickTestController = null;
-            quickTestBtn.disabled = false;
-            quickTestBtn.textContent = onlineButtonLabel();
+            setQuickTestBusy(false);
             setQuickTestStatus('');
           }
         }

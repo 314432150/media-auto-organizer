@@ -1500,17 +1500,51 @@ textarea:focus-visible {
   min-width: 0;
 }
 
+.quick-test-row .btn {
+  min-width: 108px;
+  justify-content: center;
+}
+
+.quick-test-row .btn.is-loading::before {
+  content: "";
+  flex: 0 0 12px;
+  width: 12px;
+  height: 12px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+  opacity: 0.8;
+}
+
 .quick-test-result {
-  margin-top: 12px;
+  margin-top: 4px;
+  transition: opacity 0.15s ease;
+}
+
+.quick-test-result.is-updating {
+  opacity: 0.55;
 }
 
 .quick-test-status {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 10px 0 0;
+  height: 20px;
+  line-height: 20px;
+  margin: 8px 0 0;
   color: var(--muted);
   font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.quick-test-status.is-visible {
+  visibility: visible;
+  opacity: 1;
 }
 
 .quick-test-status::before {
@@ -1740,6 +1774,11 @@ textarea.mono {
 
 .preview-toolbar {
   margin-bottom: 16px;
+}
+
+.preview-toolbar .btn {
+  min-width: 128px;
+  justify-content: center;
 }
 
 .preview-list {
