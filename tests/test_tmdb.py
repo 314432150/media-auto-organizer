@@ -207,11 +207,17 @@ def test_tmdb_real_client_latin_query_uses_en_us_and_fixes_silver(env):
     assert enriched.suggested_name == "Silver Ornaments (2005)"
     assert enriched.result.chinese_title is None
     assert enriched.result.english_title == "Silver Ornaments"
-    assert any("Silver%20Ornaments" in url for url in calls)
-    matched_url = next(url for url in calls if "Silver%20Ornaments" in url and "Uncut" not in url)
-    params = urllib.parse.parse_qs(urllib.parse.urlparse(matched_url).query)
-    assert params["language"] == ["en-US"]
-    assert params["year"] == ["2005"]
+    parsed_calls = [
+        urllib.parse.parse_qs(urllib.parse.urlparse(url).query) for url in calls
+    ]
+    matched = [
+        params
+        for params in parsed_calls
+        if params.get("query") == ["Silver Ornaments"]
+    ]
+    assert matched
+    assert matched[0]["language"] == ["en-US"]
+    assert matched[0]["year"] == ["2005"]
 
 
 def test_enrich_with_tmdb_no_match_returns_original(env):
