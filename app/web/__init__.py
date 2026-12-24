@@ -313,6 +313,13 @@ def create_app(
     async def _review_error_handler(request: Request, exc: ReviewError) -> JSONResponse:
         return JSONResponse(status_code=400, content={"detail": str(exc)})
 
+    @app.middleware("http")
+    async def _static_cache_headers(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
     def current_auth() -> dict:
         auth = database.get_web_auth()
         if auth is None:

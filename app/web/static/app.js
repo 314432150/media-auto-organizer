@@ -202,7 +202,12 @@
       opts.headers['Content-Type'] = 'application/json';
       opts.body = JSON.stringify(opts.body);
     }
-    const response = await fetch(path, opts);
+    const response = await fetch(path, opts).catch((err) => {
+      const error = new Error('无法连接服务，请确认容器运行正常或检查网络后重试');
+      error.status = 0;
+      error.cause = err;
+      throw error;
+    });
     let payload = null;
     const contentType = response.headers.get('content-type') || '';
     if (contentType.includes('application/json')) {

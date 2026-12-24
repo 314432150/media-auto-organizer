@@ -143,12 +143,15 @@ def test_static_ui_and_unauthenticated_access(env):
 
     css = client.get("/static/styles.css")
     assert css.status_code == 200
+    assert css.headers.get("cache-control") == "no-cache"
     assert "@media" in css.text
     assert "prefers-color-scheme" in css.text
 
     js = client.get("/static/app.js")
     assert js.status_code == 200
+    assert js.headers.get("cache-control") == "no-cache"
     assert "/api/login" in js.text
+    assert "无法连接服务" in js.text
     assert "enhancePasswordInputs" in js.text
     assert "password-toggle" in js.text
     assert "显示密码" in js.text
