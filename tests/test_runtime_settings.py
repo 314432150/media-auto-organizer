@@ -59,7 +59,7 @@ def test_runtime_settings_defaults_overrides_and_validation(env):
             "video_extensions": ["mp4", ".mkv", "mp4"],
             "ignore_extensions": [".part", ".mycache"],
             "ignore_directories": ["云盘缓存文件", "temp-*"],
-            "cat3_release_tags": ["DVD", "Mandarin", "CustomTag"],
+            "cat3_noise_words": ["CustomTag"],
         },
         "2026-01-01T00:00:00+00:00",
     )
@@ -80,7 +80,9 @@ def test_runtime_settings_defaults_overrides_and_validation(env):
     assert effective_rules.video_extensions == frozenset({"mp4", "mkv"})
     assert effective_rules.scan.ignore_extensions == (".part", ".mycache")
     assert effective_rules.scan.ignore_directories == ("云盘缓存文件", "temp-*")
-    assert effective_rules.cat3.release_tags == ("DVD", "Mandarin", "CustomTag")
+    assert "CustomTag" in effective_rules.cat3.release_tags
+    assert "CustomTag" in effective_rules.cat3.bracket_tags
+    assert "DVD" in effective_rules.cat3.release_tags
     # 未覆盖字段保持原值
     assert effective_rules.scan.ffprobe_executable == env.rules.scan.ffprobe_executable
 
@@ -111,7 +113,7 @@ def test_runtime_settings_defaults_overrides_and_validation(env):
         ("video_extensions", ["bad ext"]),
         ("ignore_extensions", ["part"]),
         ("ignore_directories", ["foo/bar"]),
-        ("cat3_release_tags", []),
+        ("cat3_noise_words", [123]),
     ]:
         with pytest.raises(RuntimeSettingError):
             validate_runtime_setting(key, bad_value)
@@ -119,6 +121,7 @@ def test_runtime_settings_defaults_overrides_and_validation(env):
     # ignore_extensions / ignore_directories 允许为空
     assert validate_runtime_setting("ignore_extensions", []) == []
     assert validate_runtime_setting("ignore_directories", []) == []
+    assert validate_runtime_setting("cat3_noise_words", []) == []
 
 
 def test_scanner_honors_runtime_stable_seconds(env, clock):
@@ -175,7 +178,7 @@ def test_scanner_honors_runtime_release_tags_and_video_extensions(env, clock):
         {
             "scan_stable_seconds": 1,
             "video_extensions": sorted(env.rules.video_extensions | {"xyz"}),
-            "cat3_release_tags": list(env.rules.cat3.release_tags) + ["CustomTag"],
+            "cat3_noise_words": ["CustomTag"],
         },
         "2026-01-01T00:00:00+00:00",
     )

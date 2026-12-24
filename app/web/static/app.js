@@ -1482,28 +1482,19 @@
 
         <div class="feature-subhead" style="margin-top:18px">
           <h3>标题与年份提取</h3>
-          <p class="hint">年份范围、标签匹配与中英文标题结构规则。</p>
+          <p class="hint">年份是识别边界：年份前提取片名，年份后已知标签清理、未知后缀按噪声宽容忽略；片名中的续集数字（如 3）会保留。</p>
         </div>
         <div class="form-grid two">
           ${renderAdvText('年份下限', 'cat3.year_min', cat3.year_min, { type: 'number', integer: true, min: 1000, max: 9999, help: '允许识别的最早年份' })}
           ${renderAdvText('年份上限', 'cat3.year_max', cat3.year_max, { type: 'number', integer: true, min: 1000, max: 9999, help: '允许识别的最晚年份' })}
         </div>
-        <div class="form-grid two" style="margin-top:14px">
-          ${renderAdvTextarea('标签正则', 'cat3.tag_patterns', (cat3.tag_patterns || []).join('\n'), { rows: 4, help: '每行一个正则（不区分大小写），用于匹配分辨率/编码等标签' })}
-          ${renderAdvList('歧义标签', 'cat3.ambiguous_tags', cat3.ambiguous_tags, { help: '可能属于片名的词；仅在英文片名末尾且剥离后仍保留标题时才剥离' })}
-        </div>
-        <div class="form-grid three" style="margin-top:14px">
-          ${renderAdvList('括号内标签', 'cat3.bracket_tags', cat3.bracket_tags, { help: '出现在括号内时视为标签而非标题' })}
-          ${renderAdvList('系列关键词', 'cat3.series_keywords', cat3.series_keywords, { help: '如 三部曲 / 系列 / 合集' })}
-          ${renderAdvList('系列分隔符', 'cat3.series_separators', cat3.series_separators, { help: '如 ~，每行一个' })}
-        </div>
 
         <div class="feature-subhead" style="margin-top:18px">
-          <h3>发行与语言标签</h3>
-          <p class="hint">出现在年份之后或独立片段时按发行/语言标签清理，避免进入片名。</p>
+          <h3>噪声/标签词</h3>
+          <p class="hint">内置常见画质/字幕/语言/版本标签已自动处理，无需维护多个词表；这里只需补充额外遇到的站点名、特供版、特殊后缀等噪声词。</p>
         </div>
         <div class="form-grid single">
-          ${field('cat3_release_tags')}
+          ${field('cat3_noise_words')}
         </div>
 
         <div class="weight-section-head">
@@ -1936,18 +1927,13 @@
           syncFeatureVisibility();
         } else if (group === 'cat3') {
           setRuntimeFieldValue('cat3_enabled', defaultRuntime('cat3_enabled'));
-          setRuntimeFieldValue('cat3_release_tags', defaultRuntime('cat3_release_tags'));
+          setRuntimeFieldValue('cat3_noise_words', defaultRuntime('cat3_noise_words'));
           const defNaming = defaults.naming || {};
           setAdvPathValue('naming.cat3_chinese', defNaming.cat3_chinese, 'text');
           setAdvPathValue('naming.cat3_english', defNaming.cat3_english, 'text');
           const def = defaults.cat3 || {};
           setAdvPathValue('cat3.year_min', def.year_min, 'int');
           setAdvPathValue('cat3.year_max', def.year_max, 'int');
-          setAdvPathValue('cat3.tag_patterns', def.tag_patterns, 'list');
-          setAdvPathValue('cat3.ambiguous_tags', def.ambiguous_tags, 'list');
-          setAdvPathValue('cat3.bracket_tags', def.bracket_tags, 'list');
-          setAdvPathValue('cat3.series_keywords', def.series_keywords, 'list');
-          setAdvPathValue('cat3.series_separators', def.series_separators, 'list');
           applyPresetWeights('cat3', 'default');
           syncFeatureVisibility();
         } else if (group === 'probe') {

@@ -172,6 +172,8 @@ def test_static_ui_and_unauthenticated_access(env):
     assert "预览并应用" in js.text
     assert "加分项" in js.text
     assert "当前仅支持" in js.text
+    assert "噪声/标签词" in js.text
+    assert "cat3_noise_words" in js.text
     assert "weight-preset" in js.text
     assert "快捷测试" not in js.text
     assert "quick-test-name" in js.text
@@ -510,7 +512,7 @@ def test_settings_endpoint_exposes_runtime_items_paths_and_rules_info(env):
         "cat3_enabled",
         "video_extensions",
         "ignore_extensions",
-        "cat3_release_tags",
+        "cat3_noise_words",
     } <= set(items)
     assert items["scan_interval_seconds"]["value"] == env.config.scan.interval_seconds
     assert items["scan_interval_seconds"]["type"] == "int"
@@ -541,7 +543,7 @@ def test_settings_runtime_update_validation_reset_and_persistence(env):
                 "jav_enabled": False,
                 "video_extensions": ["mp4", ".mkv"],
                 "ignore_extensions": [".part", ".custom"],
-                "cat3_release_tags": ["DVD", "CustomTag"],
+                "cat3_noise_words": ["CustomTag"],
             }
         },
     )
@@ -553,7 +555,7 @@ def test_settings_runtime_update_validation_reset_and_persistence(env):
     assert updated_items["auto_archive_threshold"]["value"] == 0.9
     assert updated_items["jav_enabled"]["value"] is False
     assert updated_items["video_extensions"]["value"] == ["mp4", "mkv"]
-    assert updated_items["cat3_release_tags"]["value"] == ["DVD", "CustomTag"]
+    assert updated_items["cat3_noise_words"]["value"] == ["CustomTag"]
     assert env.database.get_setting("scan_stable_seconds") == "45"
     assert env.database.get_setting("jav_enabled") == "false"
 
@@ -614,7 +616,7 @@ def test_recognition_preview_and_advanced_rules_apply_reset(env):
     draft = deepcopy(advanced)
     draft["naming"]["cat3_chinese"] = "{title} [{year}]"
     draft["naming"]["cat3_english"] = "{title} [{year}]"
-    draft_settings = {"cat3_release_tags": list(env.rules.cat3.release_tags) + ["PreviewTag"]}
+    draft_settings = {"cat3_noise_words": ["PreviewTag"]}
 
     preview = client.post(
         "/api/settings/recognition/preview",
@@ -635,7 +637,7 @@ def test_recognition_preview_and_advanced_rules_apply_reset(env):
     assert payload["changed_count"] == 2
     # 预览不写库
     assert env.database.get_setting("advanced_rules") is None
-    assert env.database.get_setting("cat3_release_tags") is None
+    assert env.database.get_setting("cat3_noise_words") is None
 
     default_preview = client.post(
         "/api/settings/recognition/preview", json={"settings": {}, "advanced_rules": draft}
@@ -678,7 +680,7 @@ def test_recognition_preview_and_advanced_rules_apply_reset(env):
     )
     assert applied_bad.status_code == 400
     assert env.database.get_setting("advanced_rules") is None
-    assert env.database.get_setting("cat3_release_tags") is None
+    assert env.database.get_setting("cat3_noise_words") is None
 
     applied = client.post(
         "/api/settings/recognition/apply",
@@ -693,7 +695,7 @@ def test_recognition_preview_and_advanced_rules_apply_reset(env):
     assert result["ok"] is True
     assert result["advanced_rules"]["naming"]["cat3_chinese"] == "{title} [{year}]"
     assert env.database.get_setting("advanced_rules") is not None
-    assert "PreviewTag" in env.database.get_setting("cat3_release_tags")
+    assert "PreviewTag" in env.database.get_setting("cat3_noise_words")
     logs = [
         log
         for log in env.database.list_operation_logs()
@@ -708,15 +710,15 @@ def test_recognition_preview_and_advanced_rules_apply_reset(env):
     refreshed = client.get("/api/settings").json()
     assert refreshed["advanced_rules"]["naming"]["cat3_chinese"] == "{title} [{year}]"
     items = {item["key"]: item for item in refreshed["config_items"]}
-    assert "PreviewTag" in items["cat3_release_tags"]["value"]
-    assert items["cat3_release_tags"]["override"] is True
+    assert "PreviewTag" in items["cat3_noise_words"]["value"]
+    assert items["cat3_noise_words"]["override"] is True
 
     # 恢复高级默认只清除高级规则，不影响基础列表设置
     reset_advanced = client.post("/api/settings/advanced/reset")
     assert reset_advanced.status_code == 200
     assert reset_advanced.json()["advanced_rules"]["naming"]["cat3_chinese"] == env.rules.naming.cat3_chinese
     assert env.database.get_setting("advanced_rules") is None
-    assert "PreviewTag" in env.database.get_setting("cat3_release_tags")
+    assert "PreviewTag" in env.database.get_setting("cat3_noise_words")
 
 
 def test_toggle_dry_run_mode_override_and_approve_archives(env, clock):

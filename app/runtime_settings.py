@@ -103,11 +103,11 @@ RUNTIME_SETTING_DEFS: dict[str, dict[str, Any]] = {
         "type": "list",
         "help": "每行一个目录名，不递归进入该目录；支持 * 通配符（如 云盘缓存文件）。",
     },
-    "cat3_release_tags": {
-        "label": "CAT3 发行/语言标签",
+    "cat3_noise_words": {
+        "label": "噪声/标签词",
         "group": "rules",
         "type": "list",
-        "help": "每行一个标签词；出现在年份之后或独立片段时按发行标签清理，避免误入片名。",
+        "help": "只填写额外需要忽略的噪声词（如站点名、特供版、特殊后缀），每行一个；内置画质/字幕/语言等标签无需维护。",
     },
 }
 
@@ -156,7 +156,7 @@ def _defaults(config: AppConfig, rules: Rules) -> dict[str, Any]:
         "video_extensions": sorted(rules.video_extensions),
         "ignore_extensions": list(rules.scan.ignore_extensions),
         "ignore_directories": list(rules.scan.ignore_directories),
-        "cat3_release_tags": list(rules.cat3.release_tags),
+        "cat3_noise_words": [],
     }
 
 
@@ -219,7 +219,11 @@ def validate_runtime_setting(key: str, value: Any) -> Any:
             if text not in seen:
                 seen.add(text)
                 result.append(text)
-        if not result and key not in ("ignore_extensions", "ignore_directories"):
+        if not result and key not in (
+            "ignore_extensions",
+            "ignore_directories",
+            "cat3_noise_words",
+        ):
             raise RuntimeSettingError(f"{definition['label']} 不能为空")
         return result
 
@@ -311,6 +315,19 @@ def _apply_runtime_values(
             cat3_enabled=overrides.get("cat3_enabled", config.classification.cat3_enabled),
         ),
     )
+    cat3_rules = rules.cat3
+    extra_noise = tuple(overrides.get("cat3_noise_words", ()))
+    if extra_noise:
+        release_tags = list(cat3_rules.release_tags)
+        for word in extra_noise:
+            if word not in release_tags:
+                release_tags.append(word)
+        bracket_tags = frozenset(cat3_rules.bracket_tags) | frozenset(extra_noise)
+        cat3_rules = replace(
+            cat3_rules,
+            release_tags=tuple(release_tags),
+            bracket_tags=bracket_tags,
+        )
     effective_rules = replace(
         rules,
         video_extensions=frozenset(
@@ -329,12 +346,7 @@ def _apply_runtime_values(
                 overrides.get("ignore_directories", rules.scan.ignore_directories)
             ),
         ),
-        cat3=replace(
-            rules.cat3,
-            release_tags=tuple(
-                overrides.get("cat3_release_tags", rules.cat3.release_tags)
-            ),
-        ),
+        cat3=cat3_rules,
     )
     return effective_config, effective_rules
 
