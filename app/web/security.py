@@ -4,11 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 import secrets
 
 ALGORITHM = "pbkdf2_sha256"
 ITERATIONS = 120_000
 MIN_PASSWORD_LENGTH = 8
+USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
+USERNAME_RULE_TEXT = "用户名需为 3-32 位字母、数字、下划线、点或连字符"
+
+
+def validate_username(username: str) -> bool:
+    return bool(USERNAME_PATTERN.fullmatch(username))
 
 
 def hash_password(password: str) -> str:

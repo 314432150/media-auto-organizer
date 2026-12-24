@@ -786,6 +786,7 @@
       const dryRun = Boolean(data.dry_run);
       const writable = Boolean(data.download_writable);
       const minLength = Number(data.min_password_length || 8);
+      const usernameRule = data.username_rule || '用户名需为 3-32 位字母、数字、下划线、点或连字符';
       const modeBadge = badge(dryRun ? 'Dry Run 演练' : '正式运行', dryRun ? 'info' : 'success');
       const toggleLabel = dryRun ? '切换为正式运行' : '切回 Dry Run 演练';
       const toggleClass = dryRun ? 'btn btn-primary' : 'btn btn-outline';
@@ -820,11 +821,31 @@
           <div class="card panel">
             <div class="section-head">
               <div>
-                <h2>登录密码</h2>
-                <p class="hint">修改后旧会话立即失效，当前页面会自动更新会话。</p>
+                <h2>账号与安全</h2>
+                <p class="hint">修改用户名或登录密码后，其他已登录会话会立即失效。</p>
               </div>
               ${badge(data.username || state.user || 'admin', 'neutral')}
             </div>
+
+            <h3 class="subhead">修改用户名</h3>
+            <form id="username-form" class="settings-form" novalidate>
+              <label class="field" for="username-new"><span>新用户名</span>
+                <input id="username-new" autocomplete="username" required placeholder="例如 fishme_admin">
+                <small>${escapeHtml(usernameRule)}</small>
+              </label>
+              <label class="field" for="username-password"><span>当前密码（验证身份）</span>
+                <input id="username-password" type="password" autocomplete="current-password" required>
+              </label>
+              <p id="username-error" class="form-error" role="alert" hidden></p>
+              <div class="settings-actions">
+                <button id="username-submit" class="btn btn-primary" type="submit">更新用户名</button>
+              </div>
+              <p class="form-hint">当前用户名：${escapeHtml(data.username || '')}；修改成功后当前页自动换发新会话，下次登录请使用新用户名。</p>
+            </form>
+
+            <hr class="divider">
+
+            <h3 class="subhead">修改登录密码</h3>
             <form id="password-form" class="settings-form" novalidate>
               <label class="field" for="pw-current"><span>当前密码</span>
                 <input id="pw-current" type="password" autocomplete="current-password" required>
@@ -867,6 +888,43 @@
             if (err.status !== 401) toast(err.message || '切换失败', 'error');
             toggleButton.disabled = false;
             toggleButton.textContent = toggleLabel;
+          }
+        });
+      }
+
+      const usernameForm = byId('username-form');
+      if (usernameForm) {
+        usernameForm.addEventListener('submit', async (event) => {
+          event.preventDefault();
+          const error = byId('username-error');
+          const button = byId('username-submit');
+          error.hidden = true;
+          const newUsername = byId('username-new').value.trim();
+          const currentPassword = byId('username-password').value;
+          if (!newUsername || !currentPassword) {
+            error.textContent = '请填写新用户名和当前密码';
+            error.hidden = false;
+            return;
+          }
+          button.disabled = true;
+          button.textContent = '更新中…';
+          try {
+            const result = await api('/api/account/username', {
+              method: 'POST',
+              body: { new_username: newUsername, current_password: currentPassword },
+            });
+            state.user = result.username;
+            showAppView();
+            toast('用户名已更新，请使用新用户名登录，其他会话已失效', 'success');
+            await loadSettings();
+          } catch (err) {
+            if (err.status !== 401) {
+              error.textContent = err.message || '用户名修改失败';
+              error.hidden = false;
+            }
+          } finally {
+            button.disabled = false;
+            button.textContent = '更新用户名';
           }
         });
       }

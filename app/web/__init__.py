@@ -36,7 +36,13 @@ from ..review import (
     reject_review_task,
 )
 from ..scanner import ScanError, Scanner
-from .security import MIN_PASSWORD_LENGTH, hash_password, verify_password
+from .security import (
+    MIN_PASSWORD_LENGTH,
+    USERNAME_RULE_TEXT,
+    hash_password,
+    validate_username,
+    verify_password,
+)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 SESSION_COOKIE = "media_organizer_session"
@@ -182,6 +188,11 @@ class RejectRequest(BaseModel):
 class ChangePasswordRequest(BaseModel):
     current_password: str
     new_password: str
+
+
+class ChangeUsernameRequest(BaseModel):
+    new_username: str
+    current_password: str
 
 
 class DryRunRequest(BaseModel):
@@ -356,6 +367,7 @@ def create_app(
             "download_path": download_path,
             "download_writable": os.access(download_path, os.W_OK),
             "min_password_length": MIN_PASSWORD_LENGTH,
+            "username_rule": USERNAME_RULE_TEXT,
         }
 
     @app.post("/api/settings/dry-run")
@@ -394,6 +406,23 @@ def create_app(
         if hmac.compare_digest(payload.new_password, payload.current_password):
             raise HTTPException(status_code=400, detail="新密码不能与当前密码相同")
         updated = database.update_web_password(hash_password(payload.new_password), _now_iso())
+        response = JSONResponse(content={"ok": True, "username": updated["username"]})
+        set_session_cookie(response, updated)
+        return response
+
+    @app.post("/api/account/username")
+    def change_username(
+        payload: ChangeUsernameRequest, user: str = Depends(current_user)
+    ) -> JSONResponse:
+        auth = current_auth()
+        if not verify_password(payload.current_password, auth["password_hash"]):
+            raise HTTPException(status_code=400, detail="当前密码不正确")
+        new_username = payload.new_username.strip()
+        if not validate_username(new_username):
+            raise HTTPException(status_code=400, detail=USERNAME_RULE_TEXT)
+        if new_username == auth["username"]:
+            raise HTTPException(status_code=400, detail="新用户名不能与当前用户名相同")
+        updated = database.update_web_username(new_username, _now_iso())
         response = JSONResponse(content={"ok": True, "username": updated["username"]})
         set_session_cookie(response, updated)
         return response

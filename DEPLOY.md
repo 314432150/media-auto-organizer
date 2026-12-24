@@ -45,8 +45,8 @@
 | `DOWNLOADS_MODE` | `ro` | 下载目录挂载模式。需要从 WebUI 切换 Dry Run/正式运行时设为 `rw`（Dry Run 仍由 `dry_run` 控制不写文件） |
 | `WEBUI_BIND_ADDR` | `0.0.0.0` | WebUI 宿主机监听地址；反代场景可设 `127.0.0.1` |
 | `WEBUI_HOST_PORT` | `8080` | WebUI 宿主机端口（容器内固定 8080） |
-| `WEBUI_USERNAME` | `admin` | WebUI 登录用户名 |
-| `WEBUI_PASSWORD` | 必填 | WebUI 初始密码：仅首次启动时用于初始化 SQLite 中的 PBKDF2 凭据；之后请在 WebUI「设置 → 登录密码」修改 |
+| `WEBUI_USERNAME` | `admin` | WebUI 初始用户名：仅首次启动时初始化到 SQLite `web_auth`；之后请在 WebUI「设置 → 修改用户名」修改 |
+| `WEBUI_PASSWORD` | 必填 | WebUI 初始密码：仅首次启动时用于初始化 SQLite 中的 PBKDF2 凭据；之后请在 WebUI「设置 → 修改登录密码」修改 |
 | `WEBUI_SECRET_KEY` | 可留空 | 会话 Cookie HMAC 密钥；留空时由用户名+密码派生 |
 | `WEBUI_SESSION_HOURS` | `12` | 登录会话有效期（小时） |
 | `WEBUI_COOKIE_SECURE` | `0` | 通过 HTTPS 反代访问时设为 `1`，Cookie 仅 HTTPS 发送 |
@@ -127,16 +127,17 @@ docker compose logs -f --tail=100
 ## 5. Web 审核界面
 
 - 访问地址：`http://<NAS_IP>:8080`（端口由 `.env` 的 `WEBUI_HOST_PORT` 控制；本机当前部署为 `8090`）。
-- 初始凭据：`.env` 的 `WEBUI_USERNAME` / `WEBUI_PASSWORD`，仅在首次启动（`web_auth` 表为空）时初始化数据库凭据；之后修改 `.env` 不会覆盖已有密码，请登录后在 WebUI「设置 → 登录密码」修改。
-- 认证方式：密码以 PBKDF2-HMAC-SHA256（120000 次迭代 + 随机盐）保存于 SQLite `web_auth`；登录后签发带会话版本号的 HMAC 签名 HTTP-only Cookie（`SameSite=Lax`，默认 12 小时）。修改密码会递增会话版本，所有旧会话（包括其他设备）立即失效，当前页面自动换发新 Cookie。所有 `/api/*`（除登录/健康检查）均要求登录。
+- 初始凭据：`.env` 的 `WEBUI_USERNAME` / `WEBUI_PASSWORD`，仅在首次启动（`web_auth` 表为空）时初始化数据库凭据；之后修改 `.env` 不会覆盖已有用户名或密码，请登录后在 WebUI「设置」中修改。
+- 认证方式：密码以 PBKDF2-HMAC-SHA256（120000 次迭代 + 随机盐）保存于 SQLite `web_auth`；登录后签发带用户名与会话版本号的 HMAC 签名 HTTP-only Cookie（`SameSite=Lax`，默认 12 小时）。修改用户名或密码都会递增会话版本，所有旧会话（包括其他设备）立即失效，当前页面自动换发新 Cookie。所有 `/api/*`（除登录/健康检查）均要求登录。
 - 功能：
   - **总览**：各状态条目数量、待审核数量、当前是否 Dry Run。
   - **审核任务**：按状态筛选；查看任务原因、条目字段、文件列表、最近日志；编辑媒体类型/中英文片名/年份/JAV 番号/目标名称；通过（走与 CLI 相同的签名校验与安全归档流程，遵循当前运行模式）或拒绝。
   - **媒体条目**：按状态筛选查看所有条目及目标路径/错误信息。
   - **设置**：
     - 运行模式切换（Dry Run ↔ 正式运行）：需下载目录可写（`DOWNLOADS_MODE=rw`）；保存于 `runtime_settings`，重启后仍保留，并立即唤醒后台线程。
+    - 修改用户名：需验证当前密码；新用户名需为 3-32 位字母、数字、下划线、点或连字符，且不能与当前用户名相同；成功后旧用户名立即失效，其他会话失效，当前页保持登录。
     - 修改登录密码：校验当前密码、最小 8 位、不得与当前密码相同；成功后当前页保持登录，其他会话失效。
-- 忘记密码/重置：停止容器后删除 `web_auth` 表记录（例如 `docker compose run --rm --no-deps media-organizer python -c "import sqlite3; c=sqlite3.connect('/app/data/organizer.sqlite3'); c.execute('DELETE FROM web_auth'); c.commit()"`），重新启动即按 `.env` 的 `WEBUI_PASSWORD` 重新初始化。
+- 忘记密码/用户名重置：停止容器后删除 `web_auth` 表记录（例如 `docker compose run --rm --no-deps media-organizer python -c "import sqlite3; c=sqlite3.connect('/app/data/organizer.sqlite3'); c.execute('DELETE FROM web_auth'); c.commit()"`），重新启动即按 `.env` 的 `WEBUI_USERNAME` / `WEBUI_PASSWORD` 重新初始化用户名和密码。
 - 界面为响应式单页应用（桌面侧栏 + 移动端底部导航 / 底部抽屉），支持浅色/深色系统主题；所有静态资源内置（`/static/*`），不依赖外部 CDN。
 - 安全建议：仅内网使用；如需公网访问请放在 HTTPS 反向代理后，并设置 `WEBUI_COOKIE_SECURE=1`、把 `WEBUI_BIND_ADDR` 设为 `127.0.0.1`（或仅反代可达的地址）。基础认证不包含验证码/双因素，密码请使用随机强口令。
 

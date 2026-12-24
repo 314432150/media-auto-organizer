@@ -364,6 +364,86 @@ def test_settings_endpoint_and_password_change(env):
     )
 
 
+def test_change_username_persists_and_invalidates_sessions(env):
+    app = _make_app(env)
+    client_a = TestClient(app)
+    client_b = TestClient(app)
+    _login(client_a)
+    _login(client_b)
+
+    wrong_password = client_a.post(
+        "/api/account/username",
+        json={"new_username": "new_admin", "current_password": "wrong"},
+    )
+    assert wrong_password.status_code == 400
+    assert "当前密码不正确" in wrong_password.json()["detail"]
+
+    too_short = client_a.post(
+        "/api/account/username",
+        json={"new_username": "ab", "current_password": "secret-pass"},
+    )
+    assert too_short.status_code == 400
+    assert "用户名需为" in too_short.json()["detail"]
+
+    invalid_chars = client_a.post(
+        "/api/account/username",
+        json={"new_username": "bad name!", "current_password": "secret-pass"},
+    )
+    assert invalid_chars.status_code == 400
+
+    same_name = client_a.post(
+        "/api/account/username",
+        json={"new_username": "admin", "current_password": "secret-pass"},
+    )
+    assert same_name.status_code == 400
+    assert "不能与当前用户名相同" in same_name.json()["detail"]
+
+    changed = client_a.post(
+        "/api/account/username",
+        json={"new_username": "new_admin", "current_password": "secret-pass"},
+    )
+    assert changed.status_code == 200
+    assert changed.json()["username"] == "new_admin"
+
+    assert client_a.get("/api/me").json() == {"username": "new_admin"}
+    assert client_b.get("/api/me").status_code == 401
+
+    auth = env.database.get_web_auth()
+    assert auth["username"] == "new_admin"
+    assert auth["session_version"] == 2
+
+    # 旧用户名失效、新用户名可登录
+    assert (
+        TestClient(app)
+        .post("/api/login", json={"username": "admin", "password": "secret-pass"})
+        .status_code
+        == 401
+    )
+    assert (
+        TestClient(app)
+        .post("/api/login", json={"username": "new_admin", "password": "secret-pass"})
+        .status_code
+        == 200
+    )
+
+    # 重建应用后以数据库用户名/密码为准（环境变量仅首次初始化）
+    app2 = _make_app(env)
+    assert (
+        TestClient(app2)
+        .post("/api/login", json={"username": "admin", "password": "secret-pass"})
+        .status_code
+        == 401
+    )
+    client2 = TestClient(app2)
+    assert (
+        client2.post(
+            "/api/login", json={"username": "new_admin", "password": "secret-pass"}
+        ).status_code
+        == 200
+    )
+    assert client2.get("/api/settings").json()["username"] == "new_admin"
+
+
 def test_toggle_dry_run_mode_override_and_approve_archives(env, clock):
     item, task, _video = _prepare_review_item(env, clock)
     app = _make_app(env)  # config.general.dry_run = True

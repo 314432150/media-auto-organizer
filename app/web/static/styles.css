@@ -1180,6 +1180,19 @@ textarea:focus-visible {
   max-width: 460px;
 }
 
+.subhead {
+  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.divider {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 20px 0 18px;
+}
+
 .form-hint {
   margin: 10px 0 0;
   font-size: 12.5px;
