@@ -312,7 +312,8 @@ def _candidate_queries(
     raw_candidates.sort(key=lambda item: len(_title_key(item)), reverse=True)
     for item in raw_candidates:
         add(item)
-    return candidates[:5]
+    # 限制单文件名最多 3 个查询候选，避免首次在线预览耗时过长
+    return candidates[:3]
 
 
 def _best_tmdb_match(

@@ -227,15 +227,13 @@ class RecognitionDraftRequest(BaseModel):
 
 class RecognitionPreviewRequest(RecognitionDraftRequest):
     samples: Optional[list[str]] = None
+    use_tmdb: bool = True
 
 
 DEFAULT_PREVIEW_SAMPLES = [
     "[戏梦巴黎].The.Dreamers.2003.UNCUT.BluRay.720p.x264.AC3-CMCT.mkv",
-    "监禁姐妹教师.Confinement.Sister.Teachers.2006.HD720P.H264.AAC.Japanese.CHS.mkv",
-    "The.Dreamers.2003.UNCUT.BluRay.720p.x264.AC3-CMCT.mkv",
-    "性愛三部曲~愛神 Eros [中文字幕].mp4",
+    "天蝎座之夜3ScorpioNights3（2022）高清中字98堂特供版.mp4",
     "SSNI-378-UC.mp4",
-    "hmn-204ch.mp4",
 ]
 
 
@@ -405,9 +403,15 @@ def create_app(
             "dry_run": effective_dry_run(),
         }
 
-    def _classify_preview(name: str, cfg: AppConfig, rls: Rules):
+    def _classify_preview(
+        name: str, cfg: AppConfig, rls: Rules, use_tmdb: bool = True
+    ):
         result = classify(name, cfg, rls)
-        if tmdb_client is not None and result.media_type in (MediaType.CAT3, MediaType.UNKNOWN):
+        if (
+            use_tmdb
+            and tmdb_client is not None
+            and result.media_type in (MediaType.CAT3, MediaType.UNKNOWN)
+        ):
             try:
                 result = enrich_with_tmdb(tmdb_client, name, cfg, rls, result)
             except Exception:
@@ -425,7 +429,7 @@ def create_app(
 
     def _default_preview_samples() -> list[str]:
         samples = list(DEFAULT_PREVIEW_SAMPLES)
-        for path in database.list_primary_file_names(limit=12):
+        for path in database.list_primary_file_names(limit=1):
             name = Path(path).name
             if name and name not in samples:
                 samples.append(name)
@@ -562,13 +566,14 @@ def create_app(
         else:
             samples = _default_preview_samples()
 
+        allow_tmdb = bool(payload.use_tmdb) and tmdb_client is not None
         comparison: list[dict[str, Any]] = []
         for sample in samples:
             before = _summarize_classification(
-                _classify_preview(sample, current_config, current_rules)
+                _classify_preview(sample, current_config, current_rules, allow_tmdb)
             )
             after = _summarize_classification(
-                _classify_preview(sample, draft_config, draft_rules)
+                _classify_preview(sample, draft_config, draft_rules, allow_tmdb)
             )
             comparison.append(
                 {

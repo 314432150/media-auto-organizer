@@ -1071,6 +1071,7 @@
   ];
 
   let currentAdvancedDefaults = {};
+  let currentTmdbEnabled = false;
 
   const WEIGHT_PRESET_INFO = {
     default: {
@@ -1397,6 +1398,7 @@
       const pathsInfo = Array.isArray(data.paths) ? data.paths : [];
       const rulesInfo = data.rules_info || {};
       const tmdbInfo = data.tmdb || {};
+      currentTmdbEnabled = Boolean(tmdbInfo.enabled);
       const configMap = {};
       configItems.forEach((item) => { configMap[item.key] = item; });
       const field = (key, extraClass) => (configMap[key] ? renderConfigSetting(configMap[key], extraClass) : '');
@@ -1578,13 +1580,15 @@
               <div class="section-head">
                 <div>
                   <h2>快速测试文件名</h2>
-                  <p class="hint">输入文件名后自动识别（约 0.4 秒防抖）；也可点击「测试识别」或按 Enter 立即测试。仅本地草稿预览，不保存设置。</p>
+                  <p class="hint">输入后约 0.4 秒自动在线测试（配置 TMDB 时会联网匹配并显示查询状态）；点击「快速离线测试」可跳过 TMDB 立即识别，按 Enter 立即在线测试。仅本地草稿预览，不保存设置。</p>
                 </div>
               </div>
               <div class="quick-test-row">
                 <input id="quick-test-name" class="mono" type="text" spellcheck="false" autocomplete="off" placeholder="例如 [戏梦巴黎].The.Dreamers.2003.UNCUT.BluRay.720p.x264.AC3-CMCT.mkv">
-                <button id="quick-test-btn" class="btn btn-outline btn-sm" type="button">测试识别</button>
+                <button id="quick-test-offline-btn" class="btn btn-outline btn-sm" type="button">快速离线测试</button>
+                <button id="quick-test-btn" class="btn btn-primary btn-sm" type="button">${currentTmdbEnabled ? '在线测试' : '测试识别'}</button>
               </div>
+              <p id="quick-test-status" class="quick-test-status" hidden></p>
               <div id="quick-test-result" class="quick-test-result" hidden></div>
             </div>
 
@@ -1973,18 +1977,34 @@
       syncWeightPresetFromInputs('cat3');
 
       const quickTestBtn = byId('quick-test-btn');
+      const quickTestOfflineBtn = byId('quick-test-offline-btn');
+      const quickTestStatus = byId('quick-test-status');
       const quickTestInput = byId('quick-test-name');
       const quickTestResult = byId('quick-test-result');
       const QUICK_TEST_DEBOUNCE_MS = 400;
       let quickTestTimer = null;
       let quickTestController = null;
-      let lastQuickTestQuery = '';
+      let lastQuickTestKey = '';
 
-      const renderQuickTestResult = (row) => {
+      const onlineButtonLabel = () => (currentTmdbEnabled ? '在线测试' : '测试识别');
+      const setQuickTestStatus = (message) => {
+        if (!quickTestStatus) return;
+        quickTestStatus.textContent = message || '';
+        quickTestStatus.hidden = !message;
+      };
+
+      const renderQuickTestResult = (row, mode) => {
+        const modeLabel =
+          mode === 'online-tmdb' ? '在线测试（TMDB 辅助）'
+          : mode === 'online' ? '在线测试'
+          : '离线快速测试';
         quickTestResult.innerHTML = `<div class="preview-row ${row.changed ? 'is-changed' : ''}">
           <div class="preview-row-head">
             <span class="preview-name">${escapeHtml(row.name)}</span>
-            ${row.changed ? badge('与当前规则不同', 'warning') : badge('与当前规则一致', 'neutral')}
+            <span class="preview-row-badges">
+              ${badge(modeLabel, 'neutral')}
+              ${row.changed ? badge('与当前规则不同', 'warning') : badge('与当前规则一致', 'neutral')}
+            </span>
           </div>
           <div class="preview-side">
             <span class="preview-tag">草稿规则识别结果</span>
@@ -1994,7 +2014,20 @@
         quickTestResult.hidden = false;
       };
 
-      const clearQuickTest = () => {
+      const resetQuickTestUi = () => {
+        if (quickTestController) {
+          quickTestController.abort();
+          quickTestController = null;
+        }
+        lastQuickTestKey = '';
+        setQuickTestStatus('');
+        quickTestResult.hidden = true;
+        quickTestResult.innerHTML = '';
+        quickTestBtn.disabled = false;
+        quickTestBtn.textContent = onlineButtonLabel();
+      };
+
+      const cancelQuickTestPending = () => {
         if (quickTestTimer) {
           clearTimeout(quickTestTimer);
           quickTestTimer = null;
@@ -2003,21 +2036,20 @@
           quickTestController.abort();
           quickTestController = null;
         }
-        lastQuickTestQuery = '';
-        quickTestResult.hidden = true;
-        quickTestResult.innerHTML = '';
         quickTestBtn.disabled = false;
-        quickTestBtn.textContent = '测试识别';
+        quickTestBtn.textContent = onlineButtonLabel();
       };
 
-      const executeQuickTest = async (force) => {
+      const executeQuickTest = async (useTmdb, force) => {
         if (!document.body.contains(quickTestInput)) return;
         const name = quickTestInput.value.trim();
         if (!name) {
-          clearQuickTest();
+          resetQuickTestUi();
           return;
         }
-        if (!force && name === lastQuickTestQuery && !quickTestResult.hidden) {
+        const effectiveTmdb = Boolean(useTmdb && currentTmdbEnabled);
+        const key = `${effectiveTmdb ? 'online' : 'offline'}|${name}`;
+        if (!force && key === lastQuickTestKey && !quickTestResult.hidden) {
           return;
         }
         let draft;
@@ -2034,9 +2066,13 @@
         if (quickTestController) quickTestController.abort();
         const controller = new AbortController();
         quickTestController = controller;
-        lastQuickTestQuery = name;
+        lastQuickTestKey = key;
+        quickTestResult.hidden = true;
         quickTestBtn.disabled = true;
-        quickTestBtn.textContent = '测试中…';
+        quickTestBtn.textContent = effectiveTmdb ? '在线测试中…' : '测试中…';
+        setQuickTestStatus(
+          effectiveTmdb ? '正在查询 TMDB…' : (useTmdb ? '正在识别…' : '正在离线识别…'),
+        );
         try {
           const preview = await api('/api/settings/recognition/preview', {
             method: 'POST',
@@ -2044,16 +2080,20 @@
               settings: draft.settings,
               advanced_rules: draft.advanced_rules,
               samples: [name],
+              use_tmdb: effectiveTmdb,
             },
             signal: controller.signal,
           });
           if (controller.signal.aborted) return;
           const row = (preview.comparison || [])[0];
           if (!row) throw new Error('没有返回预览结果');
-          renderQuickTestResult(row);
+          renderQuickTestResult(
+            row,
+            effectiveTmdb ? 'online-tmdb' : (useTmdb ? 'online' : 'offline'),
+          );
         } catch (err) {
           if (err.name === 'AbortError' || controller.signal.aborted) return;
-          lastQuickTestQuery = '';
+          lastQuickTestKey = '';
           if (err.status !== 401) {
             quickTestResult.innerHTML = `<p class="form-error">${escapeHtml(err.message || '测试失败')}</p>`;
             quickTestResult.hidden = false;
@@ -2062,7 +2102,8 @@
           if (quickTestController === controller) {
             quickTestController = null;
             quickTestBtn.disabled = false;
-            quickTestBtn.textContent = '测试识别';
+            quickTestBtn.textContent = onlineButtonLabel();
+            setQuickTestStatus('');
           }
         }
       };
@@ -2077,26 +2118,33 @@
             toast('请输入要测试的文件名', 'error');
             return;
           }
-          executeQuickTest(true);
+          executeQuickTest(true, true);
+        });
+        quickTestOfflineBtn.addEventListener('click', () => {
+          if (quickTestTimer) {
+            clearTimeout(quickTestTimer);
+            quickTestTimer = null;
+          }
+          if (!quickTestInput.value.trim()) {
+            toast('请输入要测试的文件名', 'error');
+            return;
+          }
+          executeQuickTest(false, true);
         });
         quickTestInput.addEventListener('input', () => {
           if (quickTestTimer) {
             clearTimeout(quickTestTimer);
             quickTestTimer = null;
           }
-          if (quickTestController) {
-            quickTestController.abort();
-            quickTestController = null;
-            quickTestBtn.disabled = false;
-            quickTestBtn.textContent = '测试识别';
-          }
+          cancelQuickTestPending();
+          setQuickTestStatus('');
           if (!quickTestInput.value.trim()) {
-            clearQuickTest();
+            resetQuickTestUi();
             return;
           }
           quickTestTimer = setTimeout(() => {
             quickTestTimer = null;
-            executeQuickTest(false);
+            executeQuickTest(true, false);
           }, QUICK_TEST_DEBOUNCE_MS);
         });
         quickTestInput.addEventListener('keydown', (event) => {
@@ -2110,7 +2158,7 @@
               toast('请输入要测试的文件名', 'error');
               return;
             }
-            executeQuickTest(true);
+            executeQuickTest(true, true);
           }
         });
       }
@@ -2303,7 +2351,7 @@
       }
       const button = byId('preview-refresh-btn');
       button.disabled = true;
-      button.textContent = '预览中…';
+      button.textContent = currentTmdbEnabled ? '正在查询 TMDB…' : '预览中…';
       pendingRecognitionDraft = { ...activeDraft, samples };
       try {
         const updated = await api('/api/settings/recognition/preview', {
@@ -2349,7 +2397,7 @@
 
   async function openRecognitionPreview(draft) {
     pendingRecognitionDraft = draft;
-    openModal(`<div class="modal preview-modal"><div class="loading"><div class="spinner"></div>正在生成识别预览…</div></div>`);
+    openModal(`<div class="modal preview-modal"><div class="loading"><div class="spinner"></div>${currentTmdbEnabled ? '正在查询 TMDB…（生成识别预览）' : '正在生成识别预览…'}</div></div>`);
     try {
       const preview = await api('/api/settings/recognition/preview', {
         method: 'POST',
