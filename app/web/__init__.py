@@ -491,6 +491,12 @@ def create_app(
     def index() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
+    @app.get("/reviews")
+    @app.get("/items")
+    @app.get("/settings")
+    def spa_view() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     return app
 

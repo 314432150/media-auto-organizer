@@ -65,6 +65,13 @@
     'ANALYZING',
   ];
 
+  const VIEW_PATHS = {
+    overview: '/',
+    reviews: '/reviews',
+    items: '/items',
+    settings: '/settings',
+  };
+
   const state = {
     user: null,
     view: 'overview',
@@ -270,6 +277,7 @@
         byId('login-password').value = '';
         resetPasswordVisibility(byId('login-form'));
         showAppView();
+        applyView(state.view);
         await refreshOverviewQuiet();
         await loadCurrentView();
         toast('登录成功', 'success');
@@ -298,18 +306,59 @@
         // 忽略登出网络错误，直接回到登录页
       }
       state.user = null;
+      state.view = 'overview';
+      state.reviewStatus = 'PENDING';
+      state.itemStatus = 'ALL';
+      window.history.replaceState({ view: 'overview' }, '', '/');
       closeModal();
       showLoginView();
       toast('已退出登录');
+    });
+    window.addEventListener('popstate', () => {
+      readRouteIntoState();
+      if (state.user) {
+        closeModal();
+        applyView(state.view);
+        loadCurrentView();
+      }
     });
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && state.modalOpen) closeModal();
     });
   }
 
-  function switchView(view) {
-    if (!['overview', 'reviews', 'items', 'settings'].includes(view)) return;
-    state.view = view;
+  function readRouteIntoState() {
+    const path = window.location.pathname.replace(/\/+$/, '') || '/';
+    const params = new URLSearchParams(window.location.search);
+    if (path === '/reviews') state.view = 'reviews';
+    else if (path === '/items') state.view = 'items';
+    else if (path === '/settings') state.view = 'settings';
+    else state.view = 'overview';
+
+    if (state.view === 'reviews') {
+      const status = (params.get('status') || 'PENDING').toUpperCase();
+      state.reviewStatus = REVIEW_TABS.some(([value]) => value === status)
+        ? status
+        : 'PENDING';
+    }
+    if (state.view === 'items') {
+      const status = (params.get('status') || 'ALL').toUpperCase();
+      state.itemStatus = ITEM_STATUS_OPTIONS.includes(status) ? status : 'ALL';
+    }
+  }
+
+  function buildUrl(view) {
+    const path = VIEW_PATHS[view] || '/';
+    if (view === 'reviews' && state.reviewStatus !== 'PENDING') {
+      return `${path}?status=${encodeURIComponent(state.reviewStatus)}`;
+    }
+    if (view === 'items' && state.itemStatus !== 'ALL') {
+      return `${path}?status=${encodeURIComponent(state.itemStatus)}`;
+    }
+    return path;
+  }
+
+  function applyView(view) {
     $$('.nav-item').forEach((button) => {
       button.classList.toggle('is-active', button.dataset.view === view);
     });
@@ -320,8 +369,30 @@
     if (view === 'overview') setPageHeader('总览', '掌握归档与审核概览');
     if (view === 'reviews') setPageHeader('审核任务', '处理低置信度、冲突或缺失字段的条目');
     if (view === 'items') setPageHeader('媒体条目', '查看所有条目的当前状态');
-    if (view === 'settings') setPageHeader('设置', '运行模式与登录密码');
+    if (view === 'settings') setPageHeader('设置', '运行模式与账号安全');
+  }
+
+  function switchView(view, options = {}) {
+    if (!VIEW_PATHS[view]) return;
+    closeModal();
+    state.view = view;
+    const targetUrl = buildUrl(view);
+    const currentUrl = window.location.pathname + window.location.search;
+    if (!options.replace && targetUrl !== currentUrl) {
+      window.history.pushState({ view }, '', targetUrl);
+    } else if (options.replace) {
+      window.history.replaceState({ view }, '', targetUrl);
+    }
+    applyView(view);
     loadCurrentView();
+  }
+
+  function updateHistoryForFilter(view) {
+    const targetUrl = buildUrl(view);
+    const currentUrl = window.location.pathname + window.location.search;
+    if (targetUrl !== currentUrl) {
+      window.history.replaceState({ view }, '', targetUrl);
+    }
   }
 
   async function refreshOverviewQuiet() {
@@ -489,6 +560,7 @@
       $$('[data-review-tab]', container).forEach((button) => {
         button.addEventListener('click', () => {
           state.reviewStatus = button.dataset.reviewTab;
+          updateHistoryForFilter('reviews');
           loadReviews();
         });
       });
@@ -807,6 +879,7 @@
       if (select) {
         select.addEventListener('change', () => {
           state.itemStatus = select.value;
+          updateHistoryForFilter('items');
           loadItems();
         });
       }
@@ -1028,10 +1101,12 @@
     bindLogin();
     bindShell();
     enhancePasswordInputs(document);
+    readRouteIntoState();
     try {
       const me = await api('/api/me');
       state.user = me.username;
       showAppView();
+      applyView(state.view);
       await refreshOverviewQuiet();
       await loadCurrentView();
     } catch (err) {

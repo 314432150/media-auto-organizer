@@ -130,6 +130,13 @@ def test_static_ui_and_unauthenticated_access(env):
     assert "/static/app.js" in html
     assert "/static/styles.css" in html
 
+    for route in ("/reviews", "/items", "/settings"):
+        page = client.get(route)
+        assert page.status_code == 200
+        assert "Media Auto Organizer" in page.text
+        assert 'id="app-view"' in page.text
+    assert client.get("/api/does-not-exist").status_code == 404
+
     css = client.get("/static/styles.css")
     assert css.status_code == 200
     assert "@media" in css.text
@@ -142,6 +149,9 @@ def test_static_ui_and_unauthenticated_access(env):
     assert "password-toggle" in js.text
     assert "显示密码" in js.text
     assert "隐藏密码" in js.text
+    assert "pushState" in js.text
+    assert "popstate" in js.text
+    assert "buildUrl" in js.text
     assert ".password-toggle" in css.text
     assert ".icon-eye-off" in css.text
 
