@@ -107,6 +107,7 @@ class Cat3Rules:
 class ScanRules:
     ignore_hidden: bool
     ignore_extensions: tuple[str, ...]
+    ignore_directories: tuple[str, ...]
     ffprobe_executable: str
     ffprobe_timeout_seconds: int
     subtitle_extensions: frozenset[str]
@@ -536,6 +537,7 @@ def _parse_scan_rules(data: Mapping[str, Any]) -> ScanRules:
         (
             "ignore_hidden",
             "ignore_extensions",
+            "ignore_directories",
             "ffprobe_executable",
             "ffprobe_timeout_seconds",
             "subtitle_extensions",
@@ -556,9 +558,20 @@ def _parse_scan_rules(data: Mapping[str, Any]) -> ScanRules:
             )
         ignore_extensions.append(normalized)
 
+    ignore_directories: list[str] = []
+    for index, item in enumerate(
+        _req_str_list(mapping, "ignore_directories", "rules.scan", allow_empty=True)
+    ):
+        if "/" in item or "\\" in item:
+            raise ConfigError(
+                f"rules.scan.ignore_directories[{index}] 只填写目录名（可含 * 通配符），不能包含路径分隔符: {item!r}"
+            )
+        ignore_directories.append(item)
+
     return ScanRules(
         ignore_hidden=_req_bool(mapping, "ignore_hidden", "rules.scan"),
         ignore_extensions=tuple(ignore_extensions),
+        ignore_directories=tuple(ignore_directories),
         ffprobe_executable=_req_str(mapping, "ffprobe_executable", "rules.scan"),
         ffprobe_timeout_seconds=_req_int(
             mapping, "ffprobe_timeout_seconds", "rules.scan", min_value=1
@@ -629,6 +642,7 @@ def rules_to_data(rules: Rules) -> dict[str, Any]:
         "scan": {
             "ignore_hidden": rules.scan.ignore_hidden,
             "ignore_extensions": list(rules.scan.ignore_extensions),
+            "ignore_directories": list(rules.scan.ignore_directories),
             "ffprobe_executable": rules.scan.ffprobe_executable,
             "ffprobe_timeout_seconds": rules.scan.ffprobe_timeout_seconds,
             "subtitle_extensions": sorted(rules.scan.subtitle_extensions),

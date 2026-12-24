@@ -189,12 +189,32 @@ def test_series_prefix_with_year_is_reviewed(rules):
     assert result.confidence < 0.85
 
 
-def test_unresolved_content_after_year_blocks_auto_name(rules):
+def test_unknown_suffix_after_year_is_tolerated_as_noise(rules, config):
     result = recognize_cat3("Movie.2003.ExtraStuff", rules)
     assert result.year == 2003
     assert result.english_title == "Movie"
-    assert any("无法识别" in warning for warning in result.warnings)
-    assert result.cleaned_title is None
+    assert result.warnings == []
+    assert result.cleaned_title == "Movie (2003)"
+    assert result.confidence >= 0.85
+    assert any("忽略年份后未识别后缀" in item for item in result.evidence)
+    verdict = classify("Movie.2003.ExtraStuff", config, rules)
+    assert verdict.decision is Decision.AUTO_CANDIDATE
+
+
+def test_sequel_digit_and_noisy_suffix_tolerated(rules, config):
+    result = recognize_cat3(
+        "天蝎座之夜3ScorpioNights3（2022）高清中字98堂特供版.mp4", rules
+    )
+    assert result.chinese_title == "天蝎座之夜3"
+    assert result.english_title == "ScorpioNights3"
+    assert result.year == 2022
+    assert result.warnings == []
+    assert result.cleaned_title == "天蝎座之夜3 (2022)"
+    assert result.confidence >= 0.85
+    assert any("忽略年份后未识别后缀" in item for item in result.evidence)
+    verdict = classify("天蝎座之夜3ScorpioNights3（2022）高清中字98堂特供版.mp4", config, rules)
+    assert verdict.decision is Decision.AUTO_CANDIDATE
+    assert verdict.suggested_name == "天蝎座之夜3 (2022)"
 
 
 def test_release_tags_are_collected(rules):

@@ -24,7 +24,7 @@ from ..utils.text import (
 )
 
 _WORD_RE = re.compile(
-    rf"{HAN_RUN_RE.pattern}|[A-Za-z][A-Za-z0-9'&]*(?:-[A-Za-z0-9'&]+)*"
+    rf"{HAN_RUN_RE.pattern}(?:\d{{1,2}}(?![0-9]))?|[A-Za-z][A-Za-z0-9'&]*(?:-[A-Za-z0-9'&]+)*"
 )
 _YEAR_RE = re.compile(r"^\d{4}$")
 
@@ -98,7 +98,7 @@ def _extract_units(segment: str) -> list[tuple[str, str]]:
     units: list[tuple[str, str]] = []
     for match in _WORD_RE.finditer(segment):
         piece = match.group(0)
-        kind = "zh" if HAN_RUN_RE.fullmatch(piece) else "en"
+        kind = "zh" if HAN_RUN_RE.match(piece) else "en"
         units.append((kind, piece))
     return units
 
@@ -194,8 +194,6 @@ def recognize_cat3(name: str, rules: Rules) -> Cat3Recognition:
             evidence.append(f"年份后标签: {text}")
         else:
             unresolved_after.append(text)
-    if unresolved_after:
-        warnings.append("年份之后存在无法识别的片段: " + ", ".join(unresolved_after))
 
     # 5. 标题区域：剥离硬标签，抽取中英文单元
     units: list[tuple[str, str]] = []
@@ -251,6 +249,17 @@ def recognize_cat3(name: str, rules: Rules) -> Cat3Recognition:
 
     if chinese_title is None and english_title is None:
         warnings.append("未识别出中文或英文片名")
+
+    # 年份之后的未知内容按“噪声后缀”宽容处理（记录证据但不阻塞自动归档）；
+    # 如果连片名都没识别出来，仍保留告警避免误归档。
+    if unresolved_after:
+        joined_suffix = ", ".join(unresolved_after)
+        if chinese_title or english_title:
+            evidence.append(f"忽略年份后未识别后缀: {joined_suffix}")
+            # 已按噪声后缀宽容处理，不再作为未解决告警扣分
+            unresolved_after = []
+        else:
+            warnings.append("年份之后存在无法识别的片段: " + joined_suffix)
 
     # 7. 文件名安全清理
     sanitized_changed = False

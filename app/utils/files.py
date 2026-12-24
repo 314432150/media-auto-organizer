@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,6 +22,14 @@ def is_ignored_name(name: str, scan_rules: ScanRules) -> bool:
         return True
     lowered = name.lower()
     return any(lowered.endswith(ext) for ext in scan_rules.ignore_extensions)
+
+
+def is_ignored_directory(name: str, scan_rules: ScanRules) -> bool:
+    lowered = name.casefold()
+    return any(
+        fnmatch.fnmatchcase(lowered, pattern.casefold())
+        for pattern in scan_rules.ignore_directories
+    )
 
 
 def is_video_candidate(name: str, video_extensions: frozenset[str]) -> bool:
@@ -53,7 +62,9 @@ def collect_files(root: Path, rules: Rules) -> list[FileSnapshot]:
             if entry.is_symlink():
                 continue
             if entry.is_dir():
-                if is_ignored_name(entry.name, rules.scan):
+                if is_ignored_name(entry.name, rules.scan) or is_ignored_directory(
+                    entry.name, rules.scan
+                ):
                     continue
                 walk(entry, f"{prefix}{entry.name}/")
             elif entry.is_file():

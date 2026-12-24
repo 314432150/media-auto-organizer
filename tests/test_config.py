@@ -168,6 +168,7 @@ def test_year_range_order_raises(tmp_path, rules_path):
 def test_scan_rules_loaded(rules_path):
     rules = load_rules(rules_path)
     assert rules.scan.ignore_hidden is True
+    assert "云盘缓存文件" in rules.scan.ignore_directories
     assert ".part" in rules.scan.ignore_extensions
     assert ".!qb" in rules.scan.ignore_extensions
     assert ".xltd" in rules.scan.ignore_extensions
@@ -202,6 +203,15 @@ def test_ignore_extension_without_dot_raises(tmp_path, rules_path):
     broken = tmp_path / "rules.yaml"
     _write_yaml(broken, data)
     with pytest.raises(ConfigError, match="ignore_extensions"):
+        load_rules(broken)
+
+
+def test_ignore_directory_with_path_separator_raises(tmp_path, rules_path):
+    data = copy.deepcopy(_load_yaml(rules_path))
+    data["scan"]["ignore_directories"].append("foo/bar")
+    broken = tmp_path / "rules.yaml"
+    _write_yaml(broken, data)
+    with pytest.raises(ConfigError, match="ignore_directories"):
         load_rules(broken)
 
 

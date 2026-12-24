@@ -1515,6 +1515,9 @@
           ${renderAdvList('字幕扩展名', 'scan.subtitle_extensions', scanRules.subtitle_extensions, { help: '保留为伴随字幕文件' })}
           ${renderAdvList('图片扩展名', 'scan.image_extensions', scanRules.image_extensions, { help: '封面/图片伴随文件' })}
           ${renderAdvList('NFO 扩展名', 'scan.nfo_extensions', scanRules.nfo_extensions, { help: '媒体信息文件' })}
+        </div>
+        <div class="form-grid single" style="margin-top:14px">
+          ${field('ignore_directories')}
         </div>`;
 
       container.innerHTML = `
@@ -1943,6 +1946,7 @@
           syncFeatureVisibility();
         } else if (group === 'probe') {
           setRuntimeFieldValue('ffprobe_timeout_seconds', defaultRuntime('ffprobe_timeout_seconds'));
+          setRuntimeFieldValue('ignore_directories', defaultRuntime('ignore_directories'));
           const def = defaults.scan || {};
           setAdvPathValue('scan.ffprobe_executable', def.ffprobe_executable, 'text');
           setAdvPathValue('scan.subtitle_extensions', def.subtitle_extensions, 'list');

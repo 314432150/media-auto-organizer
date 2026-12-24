@@ -143,7 +143,7 @@ docker compose logs -f --tail=100
       - 通用识别规则：自动归档置信度阈值 `auto_archive_threshold`（0.01–1.0）、视频扩展名 `video_extensions`、忽略的临时文件后缀 `ignore_extensions`
       - JAV 识别（带「启用 JAV 识别」开关，关闭时隐藏整块 JAV 设置并提示不参与识别）：`pattern` 正则、`suffix_markers`、`exclude_labels`、`domain_suffixes`、`reject_number_ranges`、JAV 置信度权重
       - CAT3 识别（带「启用 CAT3 识别」开关，关闭时隐藏整块 CAT3 设置并提示不参与识别）：命名模板 `naming.cat3_chinese` / `naming.cat3_english`（必须含 `{title}`、`{year}`；当前仅支持这两个占位符，可自定义格式如 `{title} ({year})`、`{title} [{year}]`、`{year} - {title}`）、`year_min/year_max`、`tag_patterns` 正则、`ambiguous_tags`、`bracket_tags`、`series_keywords`、`series_separators`、`cat3_release_tags` 发行/语言标签、CAT3 置信度权重
-      - 探测与伴随文件：FFprobe 超时 `ffprobe_timeout_seconds`、`ffprobe_executable`、`subtitle_extensions`、`image_extensions`、`nfo_extensions`
+      - 探测与伴随文件：FFprobe 超时 `ffprobe_timeout_seconds`、`ffprobe_executable`、`subtitle_extensions`、`image_extensions`、`nfo_extensions`、忽略目录名 `ignore_directories`（默认包含 `云盘缓存文件`，不递归进入，支持 `*` 通配符）
       - 权重默认以“权重预设”展示（默认（推荐） / 更严格（保守） / 更宽松（激进） / 自定义），并说明各档加减分缩放效果与适用场景；详细权重默认折叠，展开后可逐项“滑块 + 数值输入”微调，每项带中文说明与默认值。界面同时给出 JAV/CAT3 置信度计算公式。
       - 每张功能卡片（通用 / JAV / CAT3 / 探测与伴随文件）提供「恢复本组默认」：只把该组草稿字段填回 `rules.yaml` 默认值，仍不会自动保存，需「预览并应用」确认。
       - 页面顶部提供「快速测试文件名」：输入单个文件名即可用当前草稿规则调用识别预览，显示建议名称、类型、置信度、决策与告警，不保存设置。

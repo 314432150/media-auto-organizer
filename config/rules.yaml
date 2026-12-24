@@ -54,6 +54,9 @@ scan:
     # 网际快车 FlashGet
     - .jc!
     - .jcd
+  # 忽略的目录名（不递归进入，支持 * 通配符）；例如网盘客户端缓存目录
+  ignore_directories:
+    - 云盘缓存文件
   ffprobe_executable: ffprobe
   ffprobe_timeout_seconds: 30
   subtitle_extensions:

@@ -21,7 +21,12 @@ from ..database.schema import (
 )
 from ..models import Decision
 from ..runtime_settings import effective_config_rules
-from ..utils.files import collect_files, is_ignored_name, is_video_candidate
+from ..utils.files import (
+    collect_files,
+    is_ignored_directory,
+    is_ignored_name,
+    is_video_candidate,
+)
 from .signature import compute_entry_signature
 
 
@@ -105,6 +110,9 @@ class Scanner:
                 summary.skipped += 1
                 continue
             if is_ignored_name(entry.name, rules.scan):
+                summary.skipped += 1
+                continue
+            if entry.is_dir() and is_ignored_directory(entry.name, rules.scan):
                 summary.skipped += 1
                 continue
             if entry.is_dir():

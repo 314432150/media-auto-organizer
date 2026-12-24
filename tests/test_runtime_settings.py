@@ -58,12 +58,14 @@ def test_runtime_settings_defaults_overrides_and_validation(env):
             "cat3_enabled": True,
             "video_extensions": ["mp4", ".mkv", "mp4"],
             "ignore_extensions": [".part", ".mycache"],
+            "ignore_directories": ["云盘缓存文件", "temp-*"],
             "cat3_release_tags": ["DVD", "Mandarin", "CustomTag"],
         },
         "2026-01-01T00:00:00+00:00",
     )
     assert saved["video_extensions"] == ["mp4", "mkv"]
     assert saved["ignore_extensions"] == [".part", ".mycache"]
+    assert saved["ignore_directories"] == ["云盘缓存文件", "temp-*"]
 
     effective_config, effective_rules = effective_config_rules(
         env.database, env.config, env.rules
@@ -77,6 +79,7 @@ def test_runtime_settings_defaults_overrides_and_validation(env):
     assert effective_rules.scan.ignore_hidden is False
     assert effective_rules.video_extensions == frozenset({"mp4", "mkv"})
     assert effective_rules.scan.ignore_extensions == (".part", ".mycache")
+    assert effective_rules.scan.ignore_directories == ("云盘缓存文件", "temp-*")
     assert effective_rules.cat3.release_tags == ("DVD", "Mandarin", "CustomTag")
     # 未覆盖字段保持原值
     assert effective_rules.scan.ffprobe_executable == env.rules.scan.ffprobe_executable
@@ -107,13 +110,15 @@ def test_runtime_settings_defaults_overrides_and_validation(env):
         ("video_extensions", []),
         ("video_extensions", ["bad ext"]),
         ("ignore_extensions", ["part"]),
+        ("ignore_directories", ["foo/bar"]),
         ("cat3_release_tags", []),
     ]:
         with pytest.raises(RuntimeSettingError):
             validate_runtime_setting(key, bad_value)
 
-    # ignore_extensions 允许为空
+    # ignore_extensions / ignore_directories 允许为空
     assert validate_runtime_setting("ignore_extensions", []) == []
+    assert validate_runtime_setting("ignore_directories", []) == []
 
 
 def test_scanner_honors_runtime_stable_seconds(env, clock):
@@ -137,6 +142,28 @@ def test_scanner_honors_runtime_stable_seconds(env, clock):
     assert second.classified == 1
     item = env.database.get_item_by_source_path(str(env.download / "SSNI-378-UC.mp4"))
     assert item["status"] == ItemStatus.CLASSIFIED.value
+
+
+def test_scanner_ignores_configured_directories(env, clock):
+    _write(env.download / "云盘缓存文件" / "nested" / "cache.mp4", b"not-real-video")
+    _write(env.download / "SSNI-378-UC.mp4", b"video")
+    scanner = Scanner(
+        env.config,
+        env.rules,
+        env.database,
+        clock=clock,
+        analyzer=Analyzer(env.config, env.rules, probe=_probe_ok),
+    )
+    summary = scanner.scan_once()
+    assert summary.new_items == 1
+    assert summary.skipped >= 1
+    assert (
+        env.database.get_item_by_source_path(str(env.download / "云盘缓存文件")) is None
+    )
+    assert (
+        env.database.get_item_by_source_path(str(env.download / "SSNI-378-UC.mp4"))
+        is not None
+    )
 
 
 def test_scanner_honors_runtime_release_tags_and_video_extensions(env, clock):

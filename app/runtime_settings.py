@@ -97,6 +97,12 @@ RUNTIME_SETTING_DEFS: dict[str, dict[str, Any]] = {
         "type": "list",
         "help": "每行一个以 . 开头的后缀（如 .part、.xltd），扫描时忽略。",
     },
+    "ignore_directories": {
+        "label": "忽略的目录名",
+        "group": "rules",
+        "type": "list",
+        "help": "每行一个目录名，不递归进入该目录；支持 * 通配符（如 云盘缓存文件）。",
+    },
     "cat3_release_tags": {
         "label": "CAT3 发行/语言标签",
         "group": "rules",
@@ -149,6 +155,7 @@ def _defaults(config: AppConfig, rules: Rules) -> dict[str, Any]:
         "cat3_enabled": config.classification.cat3_enabled,
         "video_extensions": sorted(rules.video_extensions),
         "ignore_extensions": list(rules.scan.ignore_extensions),
+        "ignore_directories": list(rules.scan.ignore_directories),
         "cat3_release_tags": list(rules.cat3.release_tags),
     }
 
@@ -204,10 +211,15 @@ def validate_runtime_setting(key: str, value: Any) -> Any:
                     raise RuntimeSettingError(
                         f"{definition['label']} 的每一项必须以 '.' 开头且至少 2 个字符: {raw!r}"
                     )
+            elif key == "ignore_directories":
+                if "/" in text or "\\" in text:
+                    raise RuntimeSettingError(
+                        f"{definition['label']} 只能填写目录名（可含 * 通配符），不能包含路径分隔符: {raw!r}"
+                    )
             if text not in seen:
                 seen.add(text)
                 result.append(text)
-        if not result and key != "ignore_extensions":
+        if not result and key not in ("ignore_extensions", "ignore_directories"):
             raise RuntimeSettingError(f"{definition['label']} 不能为空")
         return result
 
@@ -312,6 +324,9 @@ def _apply_runtime_values(
             ignore_hidden=overrides.get("ignore_hidden", rules.scan.ignore_hidden),
             ignore_extensions=tuple(
                 overrides.get("ignore_extensions", rules.scan.ignore_extensions)
+            ),
+            ignore_directories=tuple(
+                overrides.get("ignore_directories", rules.scan.ignore_directories)
             ),
         ),
         cat3=replace(
