@@ -1,0 +1,792 @@
+(function () {
+  'use strict';
+
+  const STATUS_LABELS = {
+    DISCOVERED: '已发现',
+    STABILIZING: '等待稳定',
+    READY: '就绪',
+    ANALYZING: '分析中',
+    CLASSIFIED: '已分类',
+    ARCHIVING: '归档中',
+    ARCHIVED: '已归档',
+    REVIEW_REQUIRED: '需人工审核',
+    FAILED: '失败',
+    DUPLICATE: '重复',
+    DRY_RUN: 'Dry Run 演练',
+  };
+
+  const STATUS_TONES = {
+    DISCOVERED: 'neutral',
+    STABILIZING: 'info',
+    READY: 'info',
+    ANALYZING: 'info',
+    CLASSIFIED: 'primary',
+    ARCHIVING: 'warning',
+    ARCHIVED: 'success',
+    REVIEW_REQUIRED: 'warning',
+    FAILED: 'danger',
+    DUPLICATE: 'danger',
+    DRY_RUN: 'info',
+  };
+
+  const TASK_STATUS_LABELS = {
+    PENDING: '待审核',
+    APPROVED: '已通过',
+    REJECTED: '已拒绝',
+    SUPERSEDED: '已失效',
+  };
+
+  const TASK_STATUS_TONES = {
+    PENDING: 'warning',
+    APPROVED: 'success',
+    REJECTED: 'danger',
+    SUPERSEDED: 'neutral',
+  };
+
+  const REVIEW_TABS = [
+    ['PENDING', '待审核'],
+    ['ALL', '全部'],
+    ['APPROVED', '已通过'],
+    ['REJECTED', '已拒绝'],
+    ['SUPERSEDED', '已失效'],
+  ];
+
+  const ITEM_STATUS_OPTIONS = [
+    'ALL',
+    'REVIEW_REQUIRED',
+    'CLASSIFIED',
+    'DRY_RUN',
+    'ARCHIVED',
+    'ARCHIVING',
+    'FAILED',
+    'DUPLICATE',
+    'STABILIZING',
+    'READY',
+    'ANALYZING',
+  ];
+
+  const state = {
+    user: null,
+    view: 'overview',
+    reviewStatus: 'PENDING',
+    itemStatus: 'ALL',
+    detail: null,
+    overview: null,
+    modalOpen: false,
+  };
+
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+  const byId = (id) => document.getElementById(id);
+
+  function escapeHtml(value) {
+    if (value === null || value === undefined) return '';
+    return String(value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function attr(value) {
+    return escapeHtml(value);
+  }
+
+  function fmtTime(value) {
+    if (!value) return '-';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value);
+    return date.toLocaleString('zh-CN', { hour12: false });
+  }
+
+  function normalizeEmpty(value) {
+    const text = String(value || '').trim();
+    return text ? text : null;
+  }
+
+  function badge(text, tone) {
+    return `<span class="pill pill-${tone || 'neutral'}">${escapeHtml(text)}</span>`;
+  }
+
+  function statusBadge(status) {
+    return badge(STATUS_LABELS[status] || status || '-', STATUS_TONES[status] || 'neutral');
+  }
+
+  function taskStatusBadge(status) {
+    return badge(TASK_STATUS_LABELS[status] || status || '-', TASK_STATUS_TONES[status] || 'neutral');
+  }
+
+  function toast(message, tone) {
+    const root = byId('toast-root');
+    const node = document.createElement('div');
+    node.className = `toast${tone ? ` tone-${tone}` : ''}`;
+    node.textContent = message;
+    root.appendChild(node);
+    window.setTimeout(() => {
+      node.style.opacity = '0';
+      node.style.transform = 'translateY(6px)';
+      node.style.transition = 'opacity .2s, transform .2s';
+      window.setTimeout(() => node.remove(), 220);
+    }, 3600);
+  }
+
+  function showLoading(container, text) {
+    container.innerHTML = `<div class="loading"><div class="spinner"></div>${escapeHtml(text || '加载中…')}</div>`;
+  }
+
+  function showEmpty(container, title, detail) {
+    container.innerHTML = `<div class="card empty-state"><strong>${escapeHtml(title)}</strong><span>${escapeHtml(detail || '')}</span></div>`;
+  }
+
+  async function api(path, options = {}) {
+    const opts = { credentials: 'same-origin', ...options, headers: { Accept: 'application/json', ...(options.headers || {}) } };
+    if (opts.body !== undefined && typeof opts.body !== 'string') {
+      opts.headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(opts.body);
+    }
+    const response = await fetch(path, opts);
+    let payload = null;
+    const contentType = response.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      payload = await response.json().catch(() => null);
+    }
+    if (!response.ok) {
+      const detail = payload && payload.detail ? (typeof payload.detail === 'string' ? payload.detail : JSON.stringify(payload.detail)) : `请求失败 (${response.status})`;
+      if (response.status === 401 && path !== '/api/login' && path !== '/api/me') {
+        handleUnauthorized();
+      }
+      const error = new Error(detail);
+      error.status = response.status;
+      throw error;
+    }
+    return payload;
+  }
+
+  function handleUnauthorized() {
+    state.user = null;
+    closeModal();
+    showLoginView();
+    const error = byId('login-error');
+    error.textContent = '会话已过期，请重新登录';
+    error.hidden = false;
+  }
+
+  function showLoginView() {
+    byId('app-view').hidden = true;
+    byId('login-view').hidden = false;
+    const error = byId('login-error');
+    error.hidden = true;
+    const input = byId('login-username');
+    if (input) input.focus();
+  }
+
+  function showAppView() {
+    byId('login-view').hidden = true;
+    byId('app-view').hidden = false;
+    const name = state.user || 'admin';
+    byId('user-name').textContent = name;
+    byId('user-avatar').textContent = name.slice(0, 1).toUpperCase();
+  }
+
+  function setPageHeader(title, subtitle) {
+    byId('page-title').textContent = title;
+    byId('page-subtitle').textContent = subtitle;
+  }
+
+  function updateDryRunPill(dryRun) {
+    const pill = byId('dry-run-pill');
+    pill.textContent = dryRun ? 'Dry Run 模式' : '正式归档模式';
+    pill.className = `pill ${dryRun ? 'pill-info' : 'pill-success'}`;
+  }
+
+  function updatePendingBadge(count) {
+    const badgeNode = byId('nav-pending-badge');
+    if (count > 0) {
+      badgeNode.textContent = count > 99 ? '99+' : String(count);
+      badgeNode.hidden = false;
+    } else {
+      badgeNode.hidden = true;
+    }
+  }
+
+  function bindLogin() {
+    byId('login-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const error = byId('login-error');
+      const button = byId('login-submit');
+      error.hidden = true;
+      const username = byId('login-username').value.trim();
+      const password = byId('login-password').value;
+      if (!username || !password) {
+        error.textContent = '请输入用户名和密码';
+        error.hidden = false;
+        return;
+      }
+      button.disabled = true;
+      button.textContent = '登录中…';
+      try {
+        const result = await api('/api/login', { method: 'POST', body: { username, password } });
+        state.user = result.username;
+        byId('login-password').value = '';
+        showAppView();
+        await refreshOverviewQuiet();
+        await loadCurrentView();
+        toast('登录成功', 'success');
+      } catch (err) {
+        error.textContent = err.message || '登录失败';
+        error.hidden = false;
+      } finally {
+        button.disabled = false;
+        button.textContent = '登录';
+      }
+    });
+  }
+
+  function bindShell() {
+    $$('.nav-item').forEach((button) => {
+      button.addEventListener('click', () => switchView(button.dataset.view));
+    });
+    byId('refresh-btn').addEventListener('click', () => {
+      refreshOverviewQuiet();
+      loadCurrentView();
+    });
+    byId('logout-btn').addEventListener('click', async () => {
+      try {
+        await api('/api/logout', { method: 'POST' });
+      } catch (err) {
+        // 忽略登出网络错误，直接回到登录页
+      }
+      state.user = null;
+      closeModal();
+      showLoginView();
+      toast('已退出登录');
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && state.modalOpen) closeModal();
+    });
+  }
+
+  function switchView(view) {
+    if (!['overview', 'reviews', 'items'].includes(view)) return;
+    state.view = view;
+    $$('.nav-item').forEach((button) => {
+      button.classList.toggle('is-active', button.dataset.view === view);
+    });
+    byId('view-overview').hidden = view !== 'overview';
+    byId('view-reviews').hidden = view !== 'reviews';
+    byId('view-items').hidden = view !== 'items';
+    if (view === 'overview') setPageHeader('总览', '掌握归档与审核概览');
+    if (view === 'reviews') setPageHeader('审核任务', '处理低置信度、冲突或缺失字段的条目');
+    if (view === 'items') setPageHeader('媒体条目', '查看所有条目的当前状态');
+    loadCurrentView();
+  }
+
+  async function refreshOverviewQuiet() {
+    try {
+      const data = await api('/api/overview');
+      state.overview = data;
+      updatePendingBadge(data.pending_reviews || 0);
+      updateDryRunPill(Boolean(data.dry_run));
+    } catch (err) {
+      if (err.status !== 401) {
+        // 静默失败，不打断当前页面
+      }
+    }
+  }
+
+  async function loadCurrentView() {
+    if (state.view === 'overview') return loadOverview();
+    if (state.view === 'reviews') return loadReviews();
+    if (state.view === 'items') return loadItems();
+  }
+
+  async function loadOverview() {
+    const container = byId('view-overview');
+    showLoading(container, '正在加载概览…');
+    try {
+      const data = await api('/api/overview');
+      state.overview = data;
+      updatePendingBadge(data.pending_reviews || 0);
+      updateDryRunPill(Boolean(data.dry_run));
+      const counts = data.status_counts || {};
+      const pending = data.pending_reviews || 0;
+      const classified = (counts.CLASSIFIED || 0) + (counts.DRY_RUN || 0);
+      const archived = counts.ARCHIVED || 0;
+      const problems = (counts.FAILED || 0) + (counts.DUPLICATE || 0);
+      const active = (counts.STABILIZING || 0) + (counts.READY || 0) + (counts.ANALYZING || 0) + (counts.ARCHIVING || 0);
+
+      const orderedStatuses = [
+        'REVIEW_REQUIRED',
+        'CLASSIFIED',
+        'DRY_RUN',
+        'ARCHIVED',
+        'STABILIZING',
+        'READY',
+        'ANALYZING',
+        'ARCHIVING',
+        'FAILED',
+        'DUPLICATE',
+        'DISCOVERED',
+      ];
+      const maxCount = Math.max(1, ...orderedStatuses.map((key) => counts[key] || 0));
+      const distributionHtml = orderedStatuses
+        .filter((key) => (counts[key] || 0) > 0)
+        .map((key) => {
+          const value = counts[key] || 0;
+          const width = Math.max(4, Math.round((value / maxCount) * 100));
+          return `<div class="dist-row">
+            <span>${escapeHtml(STATUS_LABELS[key] || key)}</span>
+            <div class="dist-bar"><span style="width:${width}%"></span></div>
+            <span class="dist-count">${value}</span>
+          </div>`;
+        })
+        .join('');
+
+      container.innerHTML = `
+        <div class="stats-grid">
+          <div class="card stat-card ${pending ? 'tone-warning' : 'tone-info'}">
+            <div class="stat-label">待审核任务</div>
+            <div class="stat-value">${pending}</div>
+            <div class="stat-foot">需要人工确认或补充信息</div>
+          </div>
+          <div class="card stat-card tone-info">
+            <div class="stat-label">已分类 / Dry Run</div>
+            <div class="stat-value">${classified}</div>
+            <div class="stat-foot">${active ? `另有 ${active} 个条目处理中` : '等待正式归档或演练结果'}</div>
+          </div>
+          <div class="card stat-card tone-success">
+            <div class="stat-label">已归档</div>
+            <div class="stat-value">${archived}</div>
+            <div class="stat-foot">已安全移入媒体库</div>
+          </div>
+          <div class="card stat-card ${problems ? 'tone-danger' : 'tone-info'}">
+            <div class="stat-label">失败 / 重复</div>
+            <div class="stat-value">${problems}</div>
+            <div class="stat-foot">${problems ? '建议查看条目详情或日志' : '当前没有异常'}</div>
+          </div>
+        </div>
+
+        ${data.dry_run ? `<div class="card panel" style="border-color: color-mix(in srgb, var(--info) 30%, var(--border));">
+          <div class="section-head" style="margin-bottom:4px">
+            <h2>当前为 Dry Run 预览模式</h2>
+            ${badge('不会移动文件', 'info')}
+          </div>
+          <p class="muted" style="margin:0;font-size:13.5px">审核通过只会生成归档计划与 SHA-256 校验值；确认无误后请修改持久化配置 <code>general.dry_run: false</code> 与 <code>.env</code> 的 <code>DOWNLOADS_MODE=rw</code> 并重建容器。</p>
+        </div>` : ''}
+
+        <div class="card panel">
+          <div class="section-head">
+            <div>
+              <h2>状态分布</h2>
+              <p class="hint">共 ${data.total_items || 0} 个媒体条目</p>
+            </div>
+            <button class="btn btn-primary btn-sm" id="overview-go-reviews" type="button">${pending ? `处理 ${pending} 个审核任务` : '查看审核任务'}</button>
+          </div>
+          ${distributionHtml ? `<div class="distribution">${distributionHtml}</div>` : '<div class="empty-state" style="padding:24px"><strong>还没有媒体条目</strong><span>扫描下载目录后，条目会出现在这里。</span></div>'}
+        </div>
+      `;
+
+      const goReviews = byId('overview-go-reviews');
+      if (goReviews) goReviews.addEventListener('click', () => switchView('reviews'));
+    } catch (err) {
+      if (err.status !== 401) {
+        showEmpty(container, '概览加载失败', err.message || '请稍后重试');
+      }
+    }
+  }
+
+  async function loadReviews() {
+    const container = byId('view-reviews');
+    showLoading(container, '正在加载审核任务…');
+    try {
+      const data = await api(`/api/reviews?status=${encodeURIComponent(state.reviewStatus)}`);
+      const items = data.items || [];
+      updatePendingBadge(items.filter((item) => item.status === 'PENDING').length || (state.reviewStatus === 'PENDING' ? items.length : state.overview ? state.overview.pending_reviews : 0));
+
+      const tabsHtml = REVIEW_TABS.map(([value, label]) => {
+        return `<button type="button" data-review-tab="${value}" class="${value === state.reviewStatus ? 'is-active' : ''}">${escapeHtml(label)}</button>`;
+      }).join('');
+
+      const cardsHtml = items.length
+        ? `<div class="list-stack">${items
+            .map((task) => {
+              const mediaType = task.suggested_type || task.item_media_type || '-';
+              const suggestedName = task.suggested_title || '（暂无建议名称）';
+              const isPending = task.status === 'PENDING';
+              return `<article class="card review-card" data-task-card="${task.id}">
+                <div class="review-top">
+                  <div class="review-title">
+                    <span class="review-id">#${task.id}</span>
+                    ${taskStatusBadge(task.status)}
+                    <span class="review-name">${escapeHtml(suggestedName)}</span>
+                    ${badge(mediaType, 'neutral')}
+                    ${task.item_media_type && task.item_media_type !== mediaType ? badge(`原类型 ${task.item_media_type}`, 'neutral') : ''}
+                  </div>
+                  <button class="btn ${isPending ? 'btn-primary' : 'btn-outline'} btn-sm" data-open-task="${task.id}" type="button">${isPending ? '查看并处理' : '查看详情'}</button>
+                </div>
+                <div class="review-path">条目 #${task.media_item_id} · ${escapeHtml(task.item_source_path)}</div>
+                <div class="review-reason">${escapeHtml(task.reason)}</div>
+                <div class="item-meta">
+                  <span>创建：${escapeHtml(fmtTime(task.created_at))}</span>
+                  ${task.resolved_at ? `<span>处理：${escapeHtml(fmtTime(task.resolved_at))}</span>` : ''}
+                </div>
+              </article>`;
+            })
+            .join('')}</div>`
+        : `<div class="card empty-state"><strong>${state.reviewStatus === 'PENDING' ? '没有待审核任务' : '没有匹配的审核任务'}</strong><span>${state.reviewStatus === 'PENDING' ? '低置信度、冲突或缺失信息的条目会出现在这里。' : '可以切换上方筛选条件查看其他状态。'}</span></div>`;
+
+      container.innerHTML = `
+        <div class="section-head">
+          <div class="filter-tabs" role="tablist" aria-label="审核任务筛选">${tabsHtml}</div>
+        </div>
+        ${cardsHtml}
+      `;
+
+      $$('[data-review-tab]', container).forEach((button) => {
+        button.addEventListener('click', () => {
+          state.reviewStatus = button.dataset.reviewTab;
+          loadReviews();
+        });
+      });
+      $$('[data-open-task]', container).forEach((button) => {
+        button.addEventListener('click', () => openReview(Number(button.dataset.openTask)));
+      });
+    } catch (err) {
+      if (err.status !== 401) {
+        showEmpty(container, '审核任务加载失败', err.message || '请稍后重试');
+      }
+    }
+  }
+
+  function openModal(html) {
+    const root = byId('modal-root');
+    root.innerHTML = html;
+    root.hidden = false;
+    state.modalOpen = true;
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closeModal() {
+    const root = byId('modal-root');
+    root.hidden = true;
+    root.innerHTML = '';
+    state.modalOpen = false;
+    state.detail = null;
+    document.body.style.overflow = '';
+  }
+
+  async function openReview(taskId) {
+    openModal(`<div class="modal"><div class="loading"><div class="spinner"></div>正在加载任务 #${taskId}…</div></div>`);
+    try {
+      const detail = await api(`/api/reviews/${taskId}`);
+      state.detail = detail;
+      renderReviewModal(detail);
+    } catch (err) {
+      closeModal();
+      if (err.status !== 401) toast(err.message || '加载审核详情失败', 'error');
+    }
+  }
+
+  function renderReviewModal(detail) {
+    const task = detail.task || {};
+    const item = detail.item || {};
+    const files = detail.files || [];
+    const logs = detail.logs || [];
+    const pending = task.status === 'PENDING';
+    const mediaType = item.media_type === 'JAV' ? 'JAV' : 'CAT3';
+    const filesHtml = files.length
+      ? files
+          .map((file) => {
+            const role = file.is_primary ? '主视频' : file.file_type || '伴随';
+            return `<div class="file-row">
+              ${badge(role, file.is_primary ? 'primary' : 'neutral')}
+              <span class="file-path">${escapeHtml(file.source_path)}</span>
+              <span class="file-meta">${escapeHtml(file.file_size)} B${file.sha256 ? ` · sha256 ${escapeHtml(String(file.sha256).slice(0, 12))}…` : ''}</span>
+            </div>`;
+          })
+          .join('')
+      : '<div class="muted">没有文件记录</div>';
+
+    const logsHtml = logs.length
+      ? `<div class="file-list">${logs
+          .map((log) => `<div class="file-row">
+            <span class="file-meta">${escapeHtml(fmtTime(log.created_at))}</span>
+            ${badge(log.operation, 'neutral')}
+            <span class="file-path">${escapeHtml(log.result || '')}${log.error_message ? ` · ${escapeHtml(log.error_message)}` : ''}</span>
+          </div>`)
+          .join('')}</div>`
+      : '';
+
+    const editHtml = pending
+      ? `<div class="modal-section">
+          <h3>审核修改</h3>
+          <form id="review-edit-form" novalidate>
+            <div class="edit-grid">
+              <label class="field" for="edit-type"><span>媒体类型</span>
+                <select id="edit-type">
+                  <option value="CAT3" ${mediaType === 'CAT3' ? 'selected' : ''}>CAT3</option>
+                  <option value="JAV" ${mediaType === 'JAV' ? 'selected' : ''}>JAV</option>
+                </select>
+              </label>
+              <label class="field" for="edit-code"><span>JAV 番号</span>
+                <input id="edit-code" autocomplete="off" placeholder="例如 SSNI-378" value="${attr(item.media_code || '')}">
+              </label>
+              <label class="field" for="edit-chinese"><span>中文片名</span>
+                <input id="edit-chinese" autocomplete="off" placeholder="例如 苹果" value="${attr(item.chinese_title || '')}">
+              </label>
+              <label class="field" for="edit-english"><span>英文片名</span>
+                <input id="edit-english" autocomplete="off" placeholder="例如 The Dreamers" value="${attr(item.english_title || '')}">
+              </label>
+              <label class="field" for="edit-year"><span>年份</span>
+                <input id="edit-year" inputmode="numeric" placeholder="例如 2007" value="${attr(item.year !== null && item.year !== undefined ? item.year : '')}">
+              </label>
+              <label class="field" for="edit-name"><span>目标名称（可选，直接覆盖）</span>
+                <input id="edit-name" autocomplete="off" placeholder="留空则自动生成（当前：${attr(item.cleaned_title || '无')}）">
+                <small>填此字段会直接作为媒体文件夹与主视频基名。</small>
+              </label>
+            </div>
+          </form>
+        </div>
+        <div class="modal-actions">
+          <button class="btn btn-outline" id="edit-save-btn" type="button">保存修改</button>
+          <div class="reject-box"><input id="reject-reason" placeholder="拒绝原因（可选）" autocomplete="off"></div>
+          <button class="btn btn-danger" id="reject-btn" type="button">拒绝</button>
+          <button class="btn btn-success" id="approve-btn" type="button">通过并归档</button>
+        </div>`
+      : `<div class="modal-section">
+          <div class="review-reason">该审核任务已处理（${escapeHtml(TASK_STATUS_LABELS[task.status] || task.status)}），仅可查看记录。</div>
+        </div>`;
+
+    openModal(`<div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="modal-title">审核任务 #${task.id}</h2>
+          <p>${escapeHtml(item.original_name || item.source_path || '')}</p>
+        </div>
+        <button class="icon-btn" id="modal-close" type="button" aria-label="关闭">×</button>
+      </div>
+
+      <div class="modal-section">
+        <h3>任务信息</h3>
+        <dl class="kv-grid">
+          <div class="kv"><dt>任务状态</dt><dd>${taskStatusBadge(task.status)}</dd></div>
+          <div class="kv"><dt>建议类型</dt><dd>${escapeHtml(task.suggested_type || '-')}</dd></div>
+          <div class="kv"><dt>建议名称</dt><dd>${escapeHtml(task.suggested_title || '-')}</dd></div>
+          <div class="kv"><dt>建议目标</dt><dd>${escapeHtml(task.suggested_target || '-')}</dd></div>
+          <div class="kv"><dt>创建时间</dt><dd>${escapeHtml(fmtTime(task.created_at))}</dd></div>
+          <div class="kv"><dt>处理时间</dt><dd>${escapeHtml(task.resolved_at ? fmtTime(task.resolved_at) : '-')}</dd></div>
+        </dl>
+        <div class="review-reason" style="margin-top:10px">${escapeHtml(task.reason || '-')}</div>
+      </div>
+
+      <div class="modal-section">
+        <h3>媒体条目 #${item.id}</h3>
+        <dl class="kv-grid">
+          <div class="kv"><dt>条目状态</dt><dd>${statusBadge(item.status)}</dd></div>
+          <div class="kv"><dt>置信度</dt><dd>${item.confidence !== null && item.confidence !== undefined ? escapeHtml(Number(item.confidence).toFixed(2)) : '-'}</dd></div>
+          <div class="kv"><dt>媒体类型</dt><dd>${escapeHtml(item.media_type || '-')}</dd></div>
+          <div class="kv"><dt>标准名称</dt><dd>${escapeHtml(item.cleaned_title || '（无）')}</dd></div>
+          <div class="kv"><dt>中文片名</dt><dd>${escapeHtml(item.chinese_title || '-')}</dd></div>
+          <div class="kv"><dt>英文片名</dt><dd>${escapeHtml(item.english_title || '-')}</dd></div>
+          <div class="kv"><dt>年份</dt><dd>${item.year !== null && item.year !== undefined ? escapeHtml(item.year) : '-'}</dd></div>
+          <div class="kv"><dt>JAV 番号</dt><dd>${escapeHtml(item.media_code || '-')}</dd></div>
+          <div class="kv" style="grid-column:1/-1"><dt>源路径</dt><dd>${escapeHtml(item.source_path || '-')}</dd></div>
+          ${item.target_path ? `<div class="kv" style="grid-column:1/-1"><dt>目标路径</dt><dd>${escapeHtml(item.target_path)}</dd></div>` : ''}
+          ${item.error_message ? `<div class="kv" style="grid-column:1/-1"><dt>错误信息</dt><dd>${escapeHtml(item.error_message)}</dd></div>` : ''}
+        </dl>
+      </div>
+
+      <div class="modal-section">
+        <h3>文件 (${files.length})</h3>
+        <div class="file-list">${filesHtml}</div>
+      </div>
+
+      ${logsHtml ? `<div class="modal-section"><h3>最近操作日志</h3>${logsHtml}</div>` : ''}
+
+      ${editHtml}
+    </div>`);
+
+    bindModalEvents(task.id);
+  }
+
+  function bindModalEvents(taskId) {
+    const root = byId('modal-root');
+    const closeButton = byId('modal-close');
+    if (closeButton) closeButton.addEventListener('click', closeModal);
+    root.onclick = (event) => {
+      if (event.target === root) closeModal();
+    };
+
+    const saveButton = byId('edit-save-btn');
+    if (!saveButton) return;
+
+    saveButton.addEventListener('click', async () => {
+      const yearRaw = byId('edit-year').value.trim();
+      let yearValue = null;
+      if (yearRaw !== '') {
+        if (!/^\d{4}$/.test(yearRaw)) {
+          toast('年份必须是四位数字', 'error');
+          return;
+        }
+        yearValue = Number(yearRaw);
+      }
+      const payload = {
+        media_type: byId('edit-type').value,
+        chinese_title: normalizeEmpty(byId('edit-chinese').value),
+        english_title: normalizeEmpty(byId('edit-english').value),
+        year: yearValue,
+        media_code: normalizeEmpty(byId('edit-code').value),
+      };
+      const nameValue = normalizeEmpty(byId('edit-name').value);
+      if (nameValue) payload.name = nameValue;
+
+      saveButton.disabled = true;
+      saveButton.textContent = '保存中…';
+      try {
+        const result = await api(`/api/reviews/${taskId}`, { method: 'PATCH', body: payload });
+        state.detail = result.detail;
+        renderReviewModal(result.detail);
+        toast('修改已保存', 'success');
+        refreshOverviewQuiet();
+        if (state.view === 'reviews') loadReviews();
+      } catch (err) {
+        if (err.status !== 401) toast(err.message || '保存失败', 'error');
+        saveButton.disabled = false;
+        saveButton.textContent = '保存修改';
+      }
+    });
+
+    const approveButton = byId('approve-btn');
+    approveButton.addEventListener('click', async () => {
+      if (!window.confirm('确认通过审核并执行安全归档检查？Dry Run 模式下只生成演练计划。')) return;
+      approveButton.disabled = true;
+      approveButton.textContent = '处理中…';
+      try {
+        const result = await api(`/api/reviews/${taskId}/approve`, { method: 'POST' });
+        const summary = result.summary || {};
+        const finalStatus = result.item_status || '-';
+        let tone = 'success';
+        let message = `审核通过，条目状态：${STATUS_LABELS[finalStatus] || finalStatus}`;
+        if (finalStatus === 'REVIEW_REQUIRED') {
+          tone = 'error';
+          message = '已通过审核，但安全检查发现新问题，已生成新的待审核任务';
+        } else if (finalStatus === 'FAILED' || finalStatus === 'DUPLICATE') {
+          tone = 'error';
+          message = `审核通过，但条目状态为：${STATUS_LABELS[finalStatus] || finalStatus}`;
+        } else if (summary.dry_run_planned) {
+          message = `审核通过（Dry Run 演练：${summary.dry_run_planned} 组计划）`;
+        } else if (summary.archived) {
+          message = `审核通过并已安全归档（${summary.archived} 组）`;
+        }
+        toast(message, tone);
+        closeModal();
+        await refreshOverviewQuiet();
+        await loadCurrentView();
+      } catch (err) {
+        if (err.status !== 401) toast(err.message || '审核通过失败', 'error');
+        approveButton.disabled = false;
+        approveButton.textContent = '通过并归档';
+      }
+    });
+
+    const rejectButton = byId('reject-btn');
+    rejectButton.addEventListener('click', async () => {
+      const reason = normalizeEmpty(byId('reject-reason').value);
+      if (!window.confirm('确认拒绝该审核任务？拒绝后条目不会进入归档。')) return;
+      rejectButton.disabled = true;
+      rejectButton.textContent = '处理中…';
+      try {
+        await api(`/api/reviews/${taskId}/reject`, { method: 'POST', body: { reason } });
+        toast('已拒绝审核任务');
+        closeModal();
+        await refreshOverviewQuiet();
+        await loadCurrentView();
+      } catch (err) {
+        if (err.status !== 401) toast(err.message || '拒绝失败', 'error');
+        rejectButton.disabled = false;
+        rejectButton.textContent = '拒绝';
+      }
+    });
+  }
+
+  async function loadItems() {
+    const container = byId('view-items');
+    showLoading(container, '正在加载媒体条目…');
+    try {
+      const data = await api(`/api/items?status=${encodeURIComponent(state.itemStatus)}`);
+      const items = data.items || [];
+      const counts = data.counts || {};
+      const total = Object.values(counts).reduce((sum, value) => sum + Number(value || 0), 0);
+      const optionsHtml = ITEM_STATUS_OPTIONS.map((status) => {
+        const label = status === 'ALL' ? `全部 (${total})` : `${STATUS_LABELS[status] || status} (${counts[status] || 0})`;
+        return `<option value="${status}" ${status === state.itemStatus ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+      }).join('');
+
+      const cardsHtml = items.length
+        ? `<div class="items-grid">${items
+            .map((item) => {
+              const title = item.cleaned_title || item.original_name || item.source_path;
+              const meta = [];
+              if (item.year !== null && item.year !== undefined) meta.push(`年份 ${item.year}`);
+              if (item.media_code) meta.push(`番号 ${item.media_code}`);
+              if (item.confidence !== null && item.confidence !== undefined) meta.push(`置信度 ${Number(item.confidence).toFixed(2)}`);
+              if (item.updated_at) meta.push(`更新 ${fmtTime(item.updated_at)}`);
+              return `<article class="card item-card">
+                <div class="item-head">
+                  <div class="item-title">${escapeHtml(title)}</div>
+                  ${statusBadge(item.status)}
+                </div>
+                <div class="item-path">#${item.id} · ${escapeHtml(item.source_path)}</div>
+                <div class="item-meta">
+                  ${item.media_type ? `<span>类型 ${escapeHtml(item.media_type)}</span>` : ''}
+                  ${meta.map((entry) => `<span>${escapeHtml(entry)}</span>`).join('')}
+                </div>
+                ${item.target_path ? `<div class="item-path">目标：${escapeHtml(item.target_path)}</div>` : ''}
+                ${item.error_message ? `<div class="review-reason">${escapeHtml(item.error_message)}</div>` : ''}
+              </article>`;
+            })
+            .join('')}</div>`
+        : `<div class="card empty-state"><strong>没有匹配的媒体条目</strong><span>${state.itemStatus === 'ALL' ? '下载目录中的文件会在扫描稳定后出现在这里。' : '可以切换状态筛选查看其他条目。'}</span></div>`;
+
+      container.innerHTML = `
+        <div class="section-head">
+          <p class="hint">显示 ${items.length} 个条目${total > items.length ? `（共 ${total} 个）` : ''}</p>
+          <div class="items-toolbar">
+            <label class="muted" for="item-status-select" style="font-size:13px">状态筛选</label>
+            <select id="item-status-select">${optionsHtml}</select>
+          </div>
+        </div>
+        ${cardsHtml}
+      `;
+
+      const select = byId('item-status-select');
+      if (select) {
+        select.addEventListener('change', () => {
+          state.itemStatus = select.value;
+          loadItems();
+        });
+      }
+    } catch (err) {
+      if (err.status !== 401) {
+        showEmpty(container, '媒体条目加载失败', err.message || '请稍后重试');
+      }
+    }
+  }
+
+  async function init() {
+    bindLogin();
+    bindShell();
+    try {
+      const me = await api('/api/me');
+      state.user = me.username;
+      showAppView();
+      await refreshOverviewQuiet();
+      await loadCurrentView();
+    } catch (err) {
+      showLoginView();
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();

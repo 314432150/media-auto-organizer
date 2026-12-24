@@ -1,0 +1,282 @@
+"""Web 审核界面测试：登录认证、审核 API、Dry Run/正式归档、后台线程与配置校验。"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.analyzer import Analyzer, ProbeResult
+from app.database import ItemStatus
+from app.scanner import Scanner
+from app.web import (
+    SESSION_COOKIE,
+    WebConfigError,
+    WebSettings,
+    create_app,
+    create_session_token,
+    load_web_settings_from_env,
+    verify_session_token,
+)
+
+STABLE = 300
+
+
+def _write(path: Path, content: bytes = b"video-data") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    return path
+
+
+def _probe_ok(path: Path) -> ProbeResult:
+    return ProbeResult(True, "h264", None)
+
+
+def _prepare_review_item(env, clock):
+    directory = env.download / "eros"
+    video = _write(directory / "性愛三部曲~愛神 Eros [中文字幕].mp4", b"video-data")
+    scanner = Scanner(
+        env.config,
+        env.rules,
+        env.database,
+        clock=clock,
+        analyzer=Analyzer(env.config, env.rules, probe=_probe_ok),
+    )
+    scanner.scan_once()
+    clock.advance(STABLE)
+    summary = scanner.scan_once()
+    assert summary.review_required == 1
+    item = env.database.get_item_by_source_path(str(directory))
+    tasks = env.database.list_review_tasks(item["id"], status="PENDING")
+    assert len(tasks) == 1
+    return item, tasks[0], video
+
+
+def _make_app(env, *, dry_run=None, start_worker=False):
+    config = env.config
+    if dry_run is not None:
+        config = replace(config, general=replace(config.general, dry_run=dry_run))
+    settings = WebSettings(
+        username="admin", password="secret-pass", secret_key="unit-test-secret-key"
+    )
+    return create_app(
+        config=config,
+        rules=env.rules,
+        database=env.database,
+        settings=settings,
+        start_worker=start_worker,
+    )
+
+
+def _login(client: TestClient) -> None:
+    response = client.post("/api/login", json={"username": "admin", "password": "secret-pass"})
+    assert response.status_code == 200
+    assert response.json()["username"] == "admin"
+
+
+def test_web_settings_from_env_validation():
+    with pytest.raises(WebConfigError, match="WEBUI_PASSWORD"):
+        load_web_settings_from_env({})
+    with pytest.raises(WebConfigError, match="WEBUI_USERNAME"):
+        load_web_settings_from_env({"WEBUI_USERNAME": "  ", "WEBUI_PASSWORD": "x"})
+    with pytest.raises(WebConfigError, match="WEBUI_PORT"):
+        load_web_settings_from_env({"WEBUI_PASSWORD": "x", "WEBUI_PORT": "abc"})
+    with pytest.raises(WebConfigError, match="WEBUI_PORT"):
+        load_web_settings_from_env({"WEBUI_PASSWORD": "x", "WEBUI_PORT": "70000"})
+
+    settings = load_web_settings_from_env(
+        {
+            "WEBUI_USERNAME": "fishme",
+            "WEBUI_PASSWORD": "pass123",
+            "WEBUI_HOST": "127.0.0.1",
+            "WEBUI_PORT": "9090",
+            "WEBUI_SESSION_HOURS": "6",
+            "WEBUI_COOKIE_SECURE": "true",
+        }
+    )
+    assert settings.username == "fishme"
+    assert settings.password == "pass123"
+    assert settings.secret_key
+    assert settings.host == "127.0.0.1"
+    assert settings.port == 9090
+    assert settings.session_hours == 6
+    assert settings.cookie_secure is True
+
+
+def test_session_token_sign_expiry_and_tamper():
+    token = create_session_token("admin", "key", now=1000.0, session_hours=12)
+    assert verify_session_token(token, "key", now=1100.0) == "admin"
+    assert verify_session_token(token, "key", now=1000.0 + 12 * 3600 + 1) is None
+    assert verify_session_token(token, "wrong-key", now=1100.0) is None
+    payload, _, signature = token.rpartition(".")
+    tampered = payload + "." + ("0" * len(signature))
+    assert verify_session_token(tampered, "key", now=1100.0) is None
+    assert verify_session_token("garbage", "key", now=1100.0) is None
+    assert verify_session_token(None, "key", now=1100.0) is None
+
+
+def test_static_ui_and_unauthenticated_access(env):
+    app = _make_app(env)
+    client = TestClient(app)
+
+    index = client.get("/")
+    assert index.status_code == 200
+    html = index.text
+    assert "Media Auto Organizer" in html
+    assert 'name="viewport"' in html
+    assert "/static/app.js" in html
+    assert "/static/styles.css" in html
+
+    css = client.get("/static/styles.css")
+    assert css.status_code == 200
+    assert "@media" in css.text
+    assert "prefers-color-scheme" in css.text
+
+    js = client.get("/static/app.js")
+    assert js.status_code == 200
+    assert "/api/login" in js.text
+
+    assert client.get("/api/health").json() == {"status": "ok"}
+    for path in ("/api/me", "/api/overview", "/api/reviews", "/api/items"):
+        response = client.get(path)
+        assert response.status_code == 401
+        assert "未登录" in response.json()["detail"]
+
+
+def test_login_cookie_tamper_and_logout(env):
+    app = _make_app(env)
+    client = TestClient(app)
+
+    assert client.post("/api/login", json={"username": "admin", "password": "bad"}).status_code == 401
+    assert client.post("/api/login", json={"username": "root", "password": "secret-pass"}).status_code == 401
+
+    _login(client)
+    assert SESSION_COOKIE in client.cookies
+    assert client.get("/api/me").json() == {"username": "admin"}
+
+    overview = client.get("/api/overview")
+    assert overview.status_code == 200
+    assert overview.json()["dry_run"] is True
+    assert overview.json()["pending_reviews"] == 0
+
+    # 伪造 cookie
+    client.cookies.set(SESSION_COOKIE, "tampered.token")
+    assert client.get("/api/me").status_code == 401
+
+    # 重新登录后登出
+    client.cookies.clear()
+    _login(client)
+    logout = client.post("/api/logout")
+    assert logout.status_code == 200
+    assert client.get("/api/me").status_code == 401
+
+
+def test_review_api_edit_and_approve_dry_run(env, clock):
+    item, task, video = _prepare_review_item(env, clock)
+    app = _make_app(env)
+    client = TestClient(app)
+    _login(client)
+
+    overview = client.get("/api/overview").json()
+    assert overview["pending_reviews"] == 1
+    assert overview["total_items"] == 1
+
+    listings = client.get("/api/reviews?status=PENDING").json()["items"]
+    assert len(listings) == 1
+    assert listings[0]["id"] == task["id"]
+    assert listings[0]["item_source_path"] == item["source_path"]
+
+    detail_response = client.get(f"/api/reviews/{task['id']}")
+    assert detail_response.status_code == 200
+    detail = detail_response.json()
+    assert detail["task"]["id"] == task["id"]
+    assert detail["item"]["chinese_title"] == "愛神"
+    assert len(detail["files"]) == 1
+
+    items = client.get("/api/items?status=REVIEW_REQUIRED").json()
+    assert len(items["items"]) == 1
+    assert items["counts"]["REVIEW_REQUIRED"] == 1
+
+    assert client.patch(f"/api/reviews/{task['id']}", json={}).status_code == 400
+
+    edit = client.patch(f"/api/reviews/{task['id']}", json={"year": 2006})
+    assert edit.status_code == 200
+    updated = edit.json()["item"]
+    assert updated["year"] == 2006
+    assert updated["cleaned_title"] == "愛神 (2006)"
+    assert edit.json()["detail"]["task"]["suggested_title"] == "愛神 (2006)"
+
+    bad_edit = client.patch(f"/api/reviews/{task['id']}", json={"year": 9999})
+    assert bad_edit.status_code == 400
+    assert "年份超出范围" in bad_edit.json()["detail"]
+
+    approve = client.post(f"/api/reviews/{task['id']}/approve")
+    assert approve.status_code == 200
+    result = approve.json()
+    assert result["item_status"] == ItemStatus.DRY_RUN.value
+    assert result["summary"]["dry_run"] is True
+    assert result["summary"]["dry_run_planned"] == 1
+    assert result["task"]["status"] == "APPROVED"
+    assert video.exists()
+    assert not (env.cat3 / "愛神 (2006)").exists()
+
+    # 已处理任务不能重复操作
+    again = client.post(f"/api/reviews/{task['id']}/approve")
+    assert again.status_code == 400
+    assert "已处理" in again.json()["detail"]
+
+
+def test_review_api_approve_archives_when_dry_run_false(env, clock):
+    item, task, _video = _prepare_review_item(env, clock)
+    app = _make_app(env, dry_run=False)
+    client = TestClient(app)
+    _login(client)
+
+    assert client.patch(f"/api/reviews/{task['id']}", json={"year": 2006}).status_code == 200
+    approve = client.post(f"/api/reviews/{task['id']}/approve")
+    assert approve.status_code == 200
+    result = approve.json()
+    assert result["item_status"] == ItemStatus.ARCHIVED.value
+    assert result["summary"]["archived"] == 1
+    target = env.cat3 / "愛神 (2006)" / "愛神 (2006).mp4"
+    assert target.read_bytes() == b"video-data"
+    assert not (env.download / "eros").exists()
+
+
+def test_review_api_reject_flow(env, clock):
+    item, task, _video = _prepare_review_item(env, clock)
+    client = TestClient(_make_app(env))
+    _login(client)
+
+    reject = client.post(
+        f"/api/reviews/{task['id']}/reject", json={"reason": "不需要"}
+    )
+    assert reject.status_code == 200
+    assert reject.json()["task"]["status"] == "REJECTED"
+    updated = env.database.get_item(item["id"])
+    assert updated["status"] == ItemStatus.REVIEW_REQUIRED.value
+    assert "人工审核已拒绝" in updated["error_message"]
+
+    again = client.post(f"/api/reviews/{task['id']}/approve")
+    assert again.status_code == 400
+    assert "已处理" in again.json()["detail"]
+
+
+def test_background_worker_runs_and_stops(env):
+    _write(env.download / "SSNI-378-UC.mp4", b"video-data")
+    app = _make_app(env, start_worker=True)
+    with TestClient(app) as client:
+        deadline = time.time() + 3
+        item = None
+        while time.time() < deadline:
+            item = env.database.get_item_by_source_path(str(env.download / "SSNI-378-UC.mp4"))
+            if item is not None:
+                break
+            time.sleep(0.05)
+        assert item is not None
+        assert item["status"] == ItemStatus.STABILIZING.value
+    assert app.state.stop_event.is_set()
+    assert (Path(env.config.paths.logs) / "organizer.log").exists()

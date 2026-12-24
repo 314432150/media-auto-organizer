@@ -7,8 +7,8 @@
 ```text
 /vol1/1000/docker/
 ├── compose/media-organizer/
-│   ├── docker-compose.yml     # 编排文件
-│   └── .env                   # 编排变量（路径、UID/GID、下载目录挂载模式）
+│   ├── docker-compose.yml     # 编排文件（WebUI + 后台扫描/归档同容器）
+│   └── .env                   # 编排变量（路径、UID/GID、WebUI 登录凭据、挂载模式）
 └── appdata/media-organizer/   # 持久化数据（不随容器重建丢失）
     ├── config/
     │   ├── config.yaml        # 业务配置（general.dry_run 等）
@@ -43,6 +43,13 @@
 | `CAT3_DIR` | `/vol2/1000/media/CAT3` | CAT3 媒体库宿主机路径 |
 | `JAV_DIR` | `/vol2/1000/media/JAV` | JAV 媒体库宿主机路径 |
 | `DOWNLOADS_MODE` | `ro` | 下载目录挂载模式：预览/Dry Run 保持 `ro`；正式归档前改为 `rw` |
+| `WEBUI_BIND_ADDR` | `0.0.0.0` | WebUI 宿主机监听地址；反代场景可设 `127.0.0.1` |
+| `WEBUI_HOST_PORT` | `8080` | WebUI 宿主机端口（容器内固定 8080） |
+| `WEBUI_USERNAME` | `admin` | WebUI 登录用户名 |
+| `WEBUI_PASSWORD` | 必填 | WebUI 登录密码（首次部署已生成随机值，建议修改后重建容器） |
+| `WEBUI_SECRET_KEY` | 可留空 | 会话 Cookie HMAC 密钥；留空时由用户名+密码派生 |
+| `WEBUI_SESSION_HOURS` | `12` | 登录会话有效期（小时） |
+| `WEBUI_COOKIE_SECURE` | `0` | 通过 HTTPS 反代访问时设为 `1`，Cookie 仅 HTTPS 发送 |
 
 ## 3. 首次部署
 
@@ -63,6 +70,8 @@ docker compose ps
 docker compose logs -f --tail=100
 ```
 
+启动后访问 Web 审核界面：`http://<NAS_IP>:8080`（用户名/密码见 `.env` 的 `WEBUI_USERNAME` / `WEBUI_PASSWORD`）。
+
 验证持久化文件：
 
 ```bash
@@ -72,7 +81,8 @@ tail -n 50 /vol1/1000/docker/appdata/media-organizer/logs/organizer.log
 
 容器安全设置（编排已固定）：
 
-- 不使用 `privileged`，不开放任何端口，不连接 Jellyfin API。
+- 不使用 `privileged`，除 WebUI 端口（默认 `8080`，可改 `WEBUI_HOST_PORT`）外不发布其他端口，不连接 Jellyfin API。
+- 容器内默认入口 `python -m app.web`：同时提供 WebUI 与后台扫描/归档线程；如只需无界面运行，可在 compose 中把 `command` 覆盖为 `["python","-m","app.main","--config","/app/config/config.yaml","--rules","/app/config/rules.yaml"]`。
 - 根文件系统 `read_only: true`，仅 `/tmp` 为 tmpfs。
 - `no-new-privileges:true`，以非 root（`PUID:PGID`）运行。
 - `restart: unless-stopped`，`init: true`，`stop_grace_period: 60s`（收到 SIGTERM 会完成当前周期后退出）。
@@ -104,9 +114,21 @@ docker compose logs -f --tail=100
 
 - 只改 `dry_run: false` 但下载目录仍是 `ro` 时，移动会失败并保留源文件、记录 `MOVE_ERROR`，条目停在 `ARCHIVING` 待恢复；恢复挂载后会自动续传或按校验结果处理。
 - 切回预览：`dry_run: true` 且 `DOWNLOADS_MODE=ro` 后 `docker compose up -d --force-recreate`。
-- 正式归档前建议先做一次**备份**（见第 6 节）。
+- 正式归档前建议先做一次**备份**（见第 7 节）。
 
-## 5. 容器内使用审核与归档 CLI
+## 5. Web 审核界面
+
+- 访问地址：`http://<NAS_IP>:8080`（端口由 `.env` 的 `WEBUI_HOST_PORT` 控制）。
+- 登录凭据：`.env` 的 `WEBUI_USERNAME` / `WEBUI_PASSWORD`，首次部署已生成随机密码；修改 `.env` 后执行 `docker compose up -d --force-recreate` 生效。
+- 认证方式：服务端校验用户名/密码后签发 HMAC 签名的 HTTP-only Cookie（`SameSite=Lax`，默认 12 小时有效），所有 `/api/*`（除登录/健康检查）与页面操作均要求登录；`/api/logout` 退出。
+- 功能：
+  - **总览**：各状态条目数量、待审核数量、当前是否 Dry Run。
+  - **审核任务**：按状态筛选；查看任务原因、条目字段、文件列表、最近日志；编辑媒体类型/中英文片名/年份/JAV 番号/目标名称；通过（走与 CLI 相同的签名校验与安全归档流程，遵循 `general.dry_run`）或拒绝。
+  - **媒体条目**：按状态筛选查看所有条目及目标路径/错误信息。
+- 界面为响应式单页应用（桌面侧栏 + 移动端底部导航 / 底部抽屉），支持浅色/深色系统主题；所有静态资源内置（`/static/*`），不依赖外部 CDN。
+- 安全建议：仅内网使用；如需公网访问请放在 HTTPS 反向代理后，并设置 `WEBUI_COOKIE_SECURE=1`、把 `WEBUI_BIND_ADDR` 设为 `127.0.0.1`（或仅反代可达的地址）。基础认证不包含验证码/双因素，密码请使用随机强口令。
+
+## 6. 容器内使用审核与归档 CLI
 
 ```bash
 cd /vol1/1000/docker/compose/media-organizer
@@ -135,7 +157,7 @@ docker compose exec media-organizer python -m app.cli archive
 
 CLI 默认读取镜像内 `/app/config/config.yaml` 与 `/app/config/rules.yaml`；由于 compose 将宿主机 `appdata/media-organizer/config` 挂载到 `/app/config`，实际操作的是持久化配置。
 
-## 6. 备份与恢复
+## 7. 备份与恢复
 
 需要备份的内容（都不在容器层）：
 
@@ -157,7 +179,7 @@ docker compose start
 
 修改 `rules.yaml` 或 `config.yaml` 后需注意：仓库中的 `config/` 是镜像内默认副本；实际运行以 `appdata/media-organizer/config/` 为准，升级代码不会覆盖宿主机配置。
 
-## 7. 升级代码/镜像
+## 8. 升级代码/镜像
 
 ```bash
 cd /vol1/1000/home/fishme/projects/media-auto-organizer
@@ -171,10 +193,13 @@ docker compose logs -f --tail=100
 
 持久化配置、数据库与日志在挂载卷中，升级不会丢失。
 
-## 8. 排障
+## 9. 排障
 
 | 现象 | 排查方向 |
 |---|---|
+| WebUI 无法访问 | 确认 `docker compose ps` 端口映射存在；检查 `.env` 的 `WEBUI_BIND_ADDR`/`WEBUI_HOST_PORT` 与 NAS 防火墙、反向代理配置 |
+| WebUI 登录失败 / 一直 401 | 核对 `.env` 的 `WEBUI_USERNAME`/`WEBUI_PASSWORD`；修改后需 `docker compose up -d --force-recreate`；会话过期重新登录 |
+| 容器启动报 `配置错误: 缺少环境变量 WEBUI_PASSWORD` | 在 `.env` 中设置 `WEBUI_PASSWORD` 后重启（compose 已用必填校验） |
 | 启动即退出 | `docker compose logs`；检查 `appdata/.../config/config.yaml` 是否通过校验（缺字段/未知字段/路径非绝对路径会报 `配置错误`） |
 | 日志无内容 | 确认 `/vol1/1000/docker/appdata/media-organizer/logs` 属主为 `PUID:PGID` 且容器能写；应用无法写文件时会降级输出到 stderr（`docker compose logs` 可见） |
 | 扫描不到文件 | 检查 `.env` 的 `DOWNLOADS_DIR` 与 `DOWNLOADS_MODE`；确认下载文件已稳定超过 `scan.stable_seconds`（默认 300s）且扩展名在 `rules.yaml` 的 `video_extensions` 中 |

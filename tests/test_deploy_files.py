@@ -13,9 +13,9 @@ def test_dockerfile_best_practices():
     assert "ffmpeg" in text
     assert "USER 1000:1001" in text
     assert "chmod -R a+rX /app" in text
-    assert "EXPOSE" not in text
+    assert "EXPOSE 8080" in text
     assert "privileged" not in text.lower()
-    assert "app.main" in text
+    assert "app.web" in text
     assert "/app/config/config.yaml" in text
     assert "/app/config/rules.yaml" in text
 
@@ -41,5 +41,8 @@ def test_deploy_guide_covers_required_topics():
         "DOWNLOADS_MODE",
         "review list",
         "organizer.log",
+        "Web 审核界面",
+        "WEBUI_PASSWORD",
+        "WEBUI_HOST_PORT",
     ):
         assert keyword in text

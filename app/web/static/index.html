@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#4f46e5">
+  <title>Media Auto Organizer · 审核台</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div id="login-view" class="login-view">
+    <div class="login-bg" aria-hidden="true">
+      <span class="blob blob-a"></span>
+      <span class="blob blob-b"></span>
+      <span class="blob blob-c"></span>
+    </div>
+    <main class="login-card">
+      <div class="brand brand-hero">
+        <span class="brand-mark">M</span>
+        <div class="brand-text">
+          <strong>Media Auto Organizer</strong>
+          <small>媒体自动归档 · 审核台</small>
+        </div>
+      </div>
+      <h1>欢迎回来</h1>
+      <p class="muted">登录后查看归档进度、审核低置信度条目并执行安全确认。</p>
+      <form id="login-form" novalidate>
+        <label class="field" for="login-username">
+          <span>用户名</span>
+          <input id="login-username" name="username" autocomplete="username" placeholder="admin" required>
+        </label>
+        <label class="field" for="login-password">
+          <span>密码</span>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required>
+        </label>
+        <p id="login-error" class="form-error" role="alert" hidden></p>
+        <button id="login-submit" class="btn btn-primary btn-block" type="submit">登录</button>
+      </form>
+      <p class="login-foot">会话通过 HTTP-only Cookie 保护，仅用于内网 / 本机管理。</p>
+    </main>
+  </div>
+
+  <div id="app-view" class="app-shell" hidden>
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">M</span>
+        <div class="brand-text">
+          <strong>Media Organizer</strong>
+          <small>审核台</small>
+        </div>
+      </div>
+      <nav class="nav" aria-label="主导航">
+        <button class="nav-item is-active" data-view="overview" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h6V4H4v9Zm0 7h6v-5H4v5Zm10 0h6v-9h-6v9Zm0-16v5h6V4h-6Z"/></svg>
+          <span>总览</span>
+        </button>
+        <button class="nav-item" data-view="reviews" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2Z"/></svg>
+          <span>审核任务</span>
+          <span id="nav-pending-badge" class="nav-badge" hidden>0</span>
+        </button>
+        <button class="nav-item" data-view="items" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4V6Zm2 2v8h12V8H6Zm2 2h8v2H8v-2Z"/></svg>
+          <span>媒体条目</span>
+        </button>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="user-chip">
+          <span class="avatar" id="user-avatar">A</span>
+          <div class="user-meta">
+            <strong id="user-name">admin</strong>
+            <small>管理员</small>
+          </div>
+        </div>
+        <button id="logout-btn" class="btn btn-ghost btn-sm" type="button">退出</button>
+      </div>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-title">
+          <h1 id="page-title">总览</h1>
+          <p id="page-subtitle" class="muted">掌握归档与审核概览</p>
+        </div>
+        <div class="topbar-actions">
+          <span id="dry-run-pill" class="pill pill-info">Dry Run</span>
+          <button id="refresh-btn" class="btn btn-outline btn-sm" type="button">刷新</button>
+        </div>
+      </header>
+      <main class="content">
+        <section id="view-overview" class="view"></section>
+        <section id="view-reviews" class="view" hidden></section>
+        <section id="view-items" class="view" hidden></section>
+      </main>
+    </div>
+  </div>
+
+  <div id="modal-root" class="modal-root" hidden></div>
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

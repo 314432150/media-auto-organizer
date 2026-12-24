@@ -46,9 +46,10 @@ class Database:
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(str(self.path))
+        conn = sqlite3.connect(str(self.path), timeout=15)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 15000")
         try:
             yield conn
             conn.commit()
@@ -62,6 +63,10 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(SCHEMA_SQL)
+            try:
+                conn.execute("PRAGMA journal_mode = WAL")
+            except sqlite3.DatabaseError:
+                pass
             columns = {
                 row["name"]
                 for row in conn.execute("PRAGMA table_info(media_items)").fetchall()
@@ -667,3 +672,39 @@ class Database:
                 "UPDATE media_items SET error_message = ?, updated_at = ? WHERE id = ?",
                 (message, now_iso, item_id),
             )
+
+    # ------------------------------------------------------------ Web 查询
+
+    def list_items(
+        self, status: Optional[str] = None, limit: int = 200, offset: int = 0
+    ) -> list[dict]:
+        query = """
+            SELECT id, source_path, status, media_type, original_name,
+                   cleaned_title, chinese_title, english_title, year,
+                   media_code, confidence, target_path, error_message,
+                   created_at, updated_at
+            FROM media_items
+        """
+        params: list[object] = []
+        if status and status.upper() != "ALL":
+            query += " WHERE status = ?"
+            params.append(status)
+        query += " ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?"
+        params.extend([max(1, min(int(limit), 500)), max(0, int(offset))])
+        with self._connect() as conn:
+            rows = conn.execute(query, params).fetchall()
+            return [dict(row) for row in rows]
+
+    def count_items_by_status(self) -> dict[str, int]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT status, COUNT(*) AS total FROM media_items GROUP BY status"
+            ).fetchall()
+            return {row["status"]: int(row["total"]) for row in rows}
+
+    def count_pending_reviews(self) -> int:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS total FROM review_tasks WHERE status = 'PENDING'"
+            ).fetchone()
+            return int(row["total"]) if row is not None else 0
