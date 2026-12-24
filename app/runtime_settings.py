@@ -11,7 +11,15 @@ import re
 from dataclasses import replace
 from typing import Any
 
-from .config import AppConfig, Rules
+from .config import (
+    CAT3_WEIGHT_KEYS,
+    JAV_WEIGHT_KEYS,
+    AppConfig,
+    ConfigError,
+    Rules,
+    parse_rules_data,
+    rules_to_data,
+)
 from .database import Database
 
 
@@ -98,6 +106,36 @@ RUNTIME_SETTING_DEFS: dict[str, dict[str, Any]] = {
 }
 
 _EXTENSION_PATTERN = re.compile(r"^[A-Za-z0-9]+$")
+
+ADVANCED_RULES_SETTING = "advanced_rules"
+
+ADVANCED_RULE_FIELDS: dict[str, tuple[str, ...]] = {
+    "naming": ("cat3_chinese", "cat3_english"),
+    "jav": (
+        "pattern",
+        "suffix_markers",
+        "exclude_labels",
+        "domain_suffixes",
+        "reject_number_ranges",
+        "weights",
+    ),
+    "cat3": (
+        "year_min",
+        "year_max",
+        "tag_patterns",
+        "ambiguous_tags",
+        "bracket_tags",
+        "series_keywords",
+        "series_separators",
+        "weights",
+    ),
+    "scan": (
+        "ffprobe_executable",
+        "subtitle_extensions",
+        "image_extensions",
+        "nfo_extensions",
+    ),
+}
 
 
 def _defaults(config: AppConfig, rules: Rules) -> dict[str, Any]:
@@ -242,13 +280,9 @@ def settings_items(database: Database, config: AppConfig, rules: Rules) -> list[
     return items
 
 
-def effective_config_rules(
-    database: Database, config: AppConfig, rules: Rules
+def _apply_runtime_values(
+    config: AppConfig, rules: Rules, overrides: dict[str, Any]
 ) -> tuple[AppConfig, Rules]:
-    overrides = load_runtime_overrides(database, config, rules)
-    if not overrides:
-        return config, rules
-
     effective_config = replace(
         config,
         scan=replace(
@@ -288,6 +322,141 @@ def effective_config_rules(
         ),
     )
     return effective_config, effective_rules
+
+
+def advanced_rules_snapshot(rules: Rules) -> dict[str, Any]:
+    return {
+        "naming": {
+            "cat3_chinese": rules.naming.cat3_chinese,
+            "cat3_english": rules.naming.cat3_english,
+        },
+        "jav": {
+            "pattern": rules.jav.pattern,
+            "suffix_markers": list(rules.jav.suffix_markers),
+            "exclude_labels": sorted(rules.jav.exclude_labels),
+            "domain_suffixes": sorted(rules.jav.domain_suffixes),
+            "reject_number_ranges": [list(pair) for pair in rules.jav.reject_number_ranges],
+            "weights": {key: rules.jav.weights[key] for key in JAV_WEIGHT_KEYS},
+        },
+        "cat3": {
+            "year_min": rules.cat3.year_min,
+            "year_max": rules.cat3.year_max,
+            "tag_patterns": list(rules.cat3.tag_patterns),
+            "ambiguous_tags": sorted(rules.cat3.ambiguous_tags),
+            "bracket_tags": sorted(rules.cat3.bracket_tags),
+            "series_keywords": list(rules.cat3.series_keywords),
+            "series_separators": list(rules.cat3.series_separators),
+            "weights": {key: rules.cat3.weights[key] for key in CAT3_WEIGHT_KEYS},
+        },
+        "scan": {
+            "ffprobe_executable": rules.scan.ffprobe_executable,
+            "subtitle_extensions": sorted(rules.scan.subtitle_extensions),
+            "image_extensions": sorted(rules.scan.image_extensions),
+            "nfo_extensions": sorted(rules.scan.nfo_extensions),
+        },
+    }
+
+
+def apply_advanced_rules(base_rules: Rules, advanced: dict[str, Any]) -> Rules:
+    """把高级规则覆盖合并进基础 Rules 并通过完整规则校验。"""
+
+    if not isinstance(advanced, dict):
+        raise RuntimeSettingError("高级规则必须是对象")
+    unknown_sections = [section for section in advanced if section not in ADVANCED_RULE_FIELDS]
+    if unknown_sections:
+        raise RuntimeSettingError(f"高级规则包含未知分组: {', '.join(unknown_sections)}")
+    candidate = rules_to_data(base_rules)
+    for section, allowed_keys in ADVANCED_RULE_FIELDS.items():
+        if section not in advanced:
+            continue
+        section_values = advanced[section]
+        if not isinstance(section_values, dict):
+            raise RuntimeSettingError(f"高级规则分组 {section} 必须是对象")
+        unknown_keys = [key for key in section_values if key not in allowed_keys]
+        if unknown_keys:
+            raise RuntimeSettingError(
+                f"高级规则 {section} 包含未知字段: {', '.join(unknown_keys)}"
+            )
+        for key, value in section_values.items():
+            candidate[section][key] = value
+    try:
+        return parse_rules_data(candidate)
+    except ConfigError as exc:
+        raise RuntimeSettingError(str(exc)) from exc
+
+
+def _load_advanced_override(database: Database) -> dict[str, Any] | None:
+    raw = database.get_setting(ADVANCED_RULES_SETTING)
+    if raw is None:
+        return None
+    try:
+        data = json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def effective_config_rules(
+    database: Database, config: AppConfig, rules: Rules
+) -> tuple[AppConfig, Rules]:
+    overrides = load_runtime_overrides(database, config, rules)
+    advanced = _load_advanced_override(database)
+    base_rules = rules
+    if advanced is not None:
+        try:
+            base_rules = apply_advanced_rules(rules, advanced)
+        except RuntimeSettingError:
+            base_rules = rules
+    if not overrides:
+        return config, base_rules
+    return _apply_runtime_values(config, base_rules, overrides)
+
+
+def build_draft_config_rules(
+    database: Database,
+    config: AppConfig,
+    rules: Rules,
+    settings_draft: dict[str, Any] | None = None,
+    advanced_draft: dict[str, Any] | None = None,
+) -> tuple[AppConfig, Rules]:
+    """构建用于预览/应用校验的草稿有效配置与规则（不写数据库）。"""
+
+    defaults = _defaults(config, rules)
+    existing = load_runtime_overrides(database, config, rules)
+    merged: dict[str, Any] = {**defaults, **existing}
+    for key, value in (settings_draft or {}).items():
+        merged[key] = validate_runtime_setting(key, value)
+
+    if advanced_draft is None:
+        stored_advanced = _load_advanced_override(database)
+        base_rules = (
+            apply_advanced_rules(rules, stored_advanced)
+            if stored_advanced is not None
+            else rules
+        )
+    else:
+        base_rules = apply_advanced_rules(rules, advanced_draft)
+    return _apply_runtime_values(config, base_rules, merged)
+
+
+def save_advanced_rules(
+    database: Database,
+    base_rules: Rules,
+    advanced: dict[str, Any],
+    now_iso: str,
+) -> Rules:
+    validated = apply_advanced_rules(base_rules, advanced)
+    database.set_setting(
+        ADVANCED_RULES_SETTING,
+        json.dumps(advanced, ensure_ascii=False),
+        now_iso,
+        log_result="advanced_rules=<updated>",
+    )
+    return validated
+
+
+def reset_advanced_rules(database: Database) -> None:
+    database.delete_settings([ADVANCED_RULES_SETTING])
 
 
 def save_runtime_settings(

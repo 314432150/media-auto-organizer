@@ -364,6 +364,9 @@ _CAT3_WEIGHT_KEYS = (
     "title_sanitized_penalty",
 )
 
+JAV_WEIGHT_KEYS = _JAV_WEIGHT_KEYS
+CAT3_WEIGHT_KEYS = _CAT3_WEIGHT_KEYS
+
 
 def _parse_naming(data: Mapping[str, Any]) -> NamingTemplates:
     mapping = _expect_mapping(data, "rules.naming")
@@ -548,18 +551,20 @@ def _parse_scan_rules(data: Mapping[str, Any]) -> ScanRules:
     )
 
 
-def load_rules(path: Path) -> Rules:
-    data = _load_yaml_mapping(path, "rules")
-    _check_keys(data, ("naming", "video_extensions", "jav", "cat3", "scan"), "rules")
+def parse_rules_data(data: Mapping[str, Any]) -> Rules:
+    """从已解析的规则映射构建并校验 Rules（供 rules.yaml 与 WebUI 覆盖共用）。"""
 
-    naming = _parse_naming(data["naming"])
+    mapping = _expect_mapping(data, "rules")
+    _check_keys(mapping, ("naming", "video_extensions", "jav", "cat3", "scan"), "rules")
+
+    naming = _parse_naming(mapping["naming"])
     extensions = frozenset(
         item.lower().lstrip(".")
-        for item in _req_str_list(data, "video_extensions", "rules")
+        for item in _req_str_list(mapping, "video_extensions", "rules")
     )
-    jav_rules = _parse_jav_rules(data["jav"])
-    cat3_rules = _parse_cat3_rules(data["cat3"])
-    scan_rules = _parse_scan_rules(data["scan"])
+    jav_rules = _parse_jav_rules(mapping["jav"])
+    cat3_rules = _parse_cat3_rules(mapping["cat3"])
+    scan_rules = _parse_scan_rules(mapping["scan"])
 
     return Rules(
         naming=naming,
@@ -568,6 +573,51 @@ def load_rules(path: Path) -> Rules:
         cat3=cat3_rules,
         scan=scan_rules,
     )
+
+
+def load_rules(path: Path) -> Rules:
+    data = _load_yaml_mapping(path, "rules")
+    return parse_rules_data(data)
+
+
+def rules_to_data(rules: Rules) -> dict[str, Any]:
+    """把 Rules 还原为与 rules.yaml 同结构的可校验映射。"""
+
+    return {
+        "naming": {
+            "cat3_chinese": rules.naming.cat3_chinese,
+            "cat3_english": rules.naming.cat3_english,
+        },
+        "video_extensions": sorted(rules.video_extensions),
+        "jav": {
+            "pattern": rules.jav.pattern,
+            "suffix_markers": list(rules.jav.suffix_markers),
+            "exclude_labels": sorted(rules.jav.exclude_labels),
+            "domain_suffixes": sorted(rules.jav.domain_suffixes),
+            "reject_number_ranges": [list(pair) for pair in rules.jav.reject_number_ranges],
+            "weights": {key: rules.jav.weights[key] for key in JAV_WEIGHT_KEYS},
+        },
+        "cat3": {
+            "year_min": rules.cat3.year_min,
+            "year_max": rules.cat3.year_max,
+            "release_tags": list(rules.cat3.release_tags),
+            "tag_patterns": list(rules.cat3.tag_patterns),
+            "ambiguous_tags": sorted(rules.cat3.ambiguous_tags),
+            "bracket_tags": sorted(rules.cat3.bracket_tags),
+            "series_keywords": list(rules.cat3.series_keywords),
+            "series_separators": list(rules.cat3.series_separators),
+            "weights": {key: rules.cat3.weights[key] for key in CAT3_WEIGHT_KEYS},
+        },
+        "scan": {
+            "ignore_hidden": rules.scan.ignore_hidden,
+            "ignore_extensions": list(rules.scan.ignore_extensions),
+            "ffprobe_executable": rules.scan.ffprobe_executable,
+            "ffprobe_timeout_seconds": rules.scan.ffprobe_timeout_seconds,
+            "subtitle_extensions": sorted(rules.scan.subtitle_extensions),
+            "image_extensions": sorted(rules.scan.image_extensions),
+            "nfo_extensions": sorted(rules.scan.nfo_extensions),
+        },
+    }
 
 
 def load_config(config_path: str | Path, rules_path: str | Path) -> tuple[AppConfig, Rules]:

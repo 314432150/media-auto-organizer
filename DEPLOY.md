@@ -133,24 +133,32 @@ docker compose logs -f --tail=100
   - **总览**：各状态条目数量、待审核数量、当前是否 Dry Run。
   - **审核任务**：按状态筛选；查看任务原因、条目字段、文件列表、最近日志；编辑媒体类型/中英文片名/年份/JAV 番号/目标名称；通过（走与 CLI 相同的签名校验与安全归档流程，遵循当前运行模式）或拒绝。
   - **媒体条目**：按状态筛选查看所有条目及目标路径/错误信息。
-  - **设置**（按标签分为「运行与扫描 / 识别与分类 / 账号安全 / 目录与说明」，当前标签写入 `/settings?tab=...`，刷新/回退保持）：
+  - **设置**（按标签分为「运行与扫描 / 识别与分类 / 高级规则 / 账号安全 / 目录与说明」，当前标签写入 `/settings?tab=...`，刷新/回退保持）：
     - 运行模式切换（Dry Run ↔ 正式运行）：需下载目录可写（`DOWNLOADS_MODE=rw`）；保存于 `runtime_settings`，重启后仍保留，并立即唤醒后台线程。
-    - 扫描与识别参数（`runtime_settings` 持久化，覆盖 `config.yaml` / `rules.yaml`，保存后唤醒后台线程即时生效，重启仍保留）：
+    - 扫描与探测参数（`runtime_settings` 持久化，保存后唤醒后台线程即时生效，重启仍保留）：
       - 扫描间隔 `scan_interval_seconds`（1–86400 秒）
       - 等待稳定 `scan_stable_seconds`（1–86400 秒）
       - FFprobe 超时 `ffprobe_timeout_seconds`（1–3600 秒）
       - 忽略隐藏文件/目录 `ignore_hidden`
+    - **识别与分类**（基础识别规则，草稿修改后先预览、确认后才应用）：
       - 自动归档置信度阈值 `auto_archive_threshold`（0.01–1.0）
       - 启用 JAV 识别 `jav_enabled`；启用 CAT3 识别 `cat3_enabled`
       - 视频扩展名列表 `video_extensions`
       - 忽略的临时文件后缀列表 `ignore_extensions`
       - CAT3 发行/语言标签列表 `cat3_release_tags`
-      - 「恢复默认」会删除以上运行时覆盖（不影响 Dry Run/正式运行模式与账号）。
+    - **高级规则**（同样先预览后应用；`runtime_settings.advanced_rules` 持久化）：
+      - 命名模板：`naming.cat3_chinese`、`naming.cat3_english`（必须含 `{title}`、`{year}`）
+      - JAV：`pattern` 正则、`suffix_markers`、`exclude_labels`、`domain_suffixes`、`reject_number_ranges`、`weights`
+      - CAT3：`year_min/year_max`、`tag_patterns` 正则、`ambiguous_tags`、`bracket_tags`、`series_keywords`、`series_separators`、`weights`
+      - 扫描与伴随文件：`ffprobe_executable`、`subtitle_extensions`、`image_extensions`、`nfo_extensions`
+      - 保存前必须通过服务端完整规则校验（正则编译、命名分组、权重键、年份范围、占位符等）；校验失败不会写入任何设置。
+    - **预览与应用流程**：点击「预览并应用」→ 服务端用草稿规则对默认样本（内置示例 + 现有条目主视频文件名）分类并与当前有效规则对比，返回“当前 / 应用后”的媒体类型、建议名称、置信度、决策与告警；弹窗内可编辑测试文件名并“重新生成预览”；点击“确认应用设置”后才真正落库并唤醒后台线程。取消则不保存。
+    - 恢复默认：「恢复基础默认」清除 scan/分类/基础列表运行时覆盖（不影响高级规则、运行模式和账号）；「恢复高级默认」只清除 `advanced_rules` 覆盖，回退到 `rules.yaml` 默认值。
     - 修改用户名：需验证当前密码；新用户名需为 3-32 位字母、数字、下划线、点或连字符，且不能与当前用户名相同；成功后旧用户名立即失效，其他会话失效，当前页保持登录。
     - 修改登录密码：校验当前密码、最小 8 位、不得与当前密码相同；成功后当前页保持登录，其他会话失效。
-- 目录与高级识别规则边界：
+- 目录与规则优先级边界：
   - **扫描源目录 / 归档目标目录**（`/downloads`、`/media/CAT3`、`/media/JAV`）来自容器 bind mount，由 `.env` 的 `DOWNLOADS_DIR` / `CAT3_DIR` / `JAV_DIR` 决定；WebUI 仅只读展示容器内路径与可写状态，**不能在运行时直接改写**。需要更换时修改 `.env` 中宿主机路径后执行 `docker compose up -d --force-recreate`；更换下载挂载源后新目录会重新扫描，旧数据库条目按原路径保留。
-  - **文件识别规则**：常用的扩展名、忽略后缀、CAT3 发行/语言标签可在 WebUI 热更新；而 JAV 正则/排除标签/权重、CAT3 权重/系列关键词/命名模板等高级规则仍在 `/app/config/rules.yaml`（宿主机 `/vol1/1000/docker/appdata/media-organizer/config/rules.yaml`）中维护，修改后需重启容器。WebUI 不提供任意正则在线编辑，避免误改导致误识别或正则性能问题。
+  - **识别规则与高级规则**：WebUI 保存的规则以 SQLite 运行时覆盖（`runtime_settings`）保存，优先级高于 `/app/config/rules.yaml`（宿主机 `/vol1/1000/docker/appdata/media-organizer/config/rules.yaml`）。`rules.yaml` 仍作为基础默认值，宿主机可直接编辑后重启生效；若 WebUI 已保存覆盖，需要点「恢复默认」或在 SQLite 清除对应键才会回退到文件值。规则改动只影响之后新分析/新扫描条目，已有 `REVIEW_REQUIRED`/`DRY_RUN`/`ARCHIVED` 条目不会自动重算。
   - 安全锁定的项保持只读：`archive.never_overwrite` 恒为 `true`（绝不覆盖）、`archive.preserve_sidecars` 保留伴随文件、`review.enabled` 与路径/时区/数据库等基础设施配置不在 WebUI 实时修改。
 - 忘记密码/用户名重置：停止容器后删除 `web_auth` 表记录（例如 `docker compose run --rm --no-deps media-organizer python -c "import sqlite3; c=sqlite3.connect('/app/data/organizer.sqlite3'); c.execute('DELETE FROM web_auth'); c.commit()"`），重新启动即按 `.env` 的 `WEBUI_USERNAME` / `WEBUI_PASSWORD` 重新初始化用户名和密码。
 - 界面为响应式单页应用（桌面侧栏 + 移动端底部导航 / 底部抽屉），支持浅色/深色系统主题；所有静态资源内置（`/static/*`），不依赖外部 CDN。

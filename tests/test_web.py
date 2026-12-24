@@ -161,7 +161,11 @@ def test_static_ui_and_unauthenticated_access(env):
     assert "normalizeNext" in js.text
     assert "SETTINGS_TABS" in js.text
     assert "data-settings-tab" in js.text
+    assert "renderAdvancedRules" in js.text
+    assert "预览并应用" in js.text
     assert ".settings-tabs" in css.text
+    assert ".rule-group" in css.text
+    assert ".preview-row" in css.text
     assert ".password-toggle" in css.text
     assert ".icon-eye-off" in css.text
 
@@ -572,6 +576,114 @@ def test_settings_runtime_update_validation_reset_and_persistence(env):
     client2.post("/api/settings/dry-run", json={"dry_run": False})
     client2.post("/api/settings/runtime/reset")
     assert env.database.get_setting("dry_run") == "false"
+
+
+def test_recognition_preview_and_advanced_rules_apply_reset(env):
+    from copy import deepcopy
+
+    app = _make_app(env)
+    client = TestClient(app)
+    _login(client)
+
+    settings = client.get("/api/settings").json()
+    advanced = settings["advanced_rules"]
+    assert set(advanced) == {"naming", "jav", "cat3", "scan"}
+    assert advanced["naming"]["cat3_chinese"] == env.rules.naming.cat3_chinese
+    assert set(advanced["jav"]["weights"]) == set(env.rules.jav.weights)
+
+    draft = deepcopy(advanced)
+    draft["naming"]["cat3_chinese"] = "{title} [{year}]"
+    draft["naming"]["cat3_english"] = "{title} [{year}]"
+    draft_settings = {"cat3_release_tags": list(env.rules.cat3.release_tags) + ["PreviewTag"]}
+
+    preview = client.post(
+        "/api/settings/recognition/preview",
+        json={
+            "settings": draft_settings,
+            "advanced_rules": draft,
+            "samples": ["戏梦巴黎.2003.mkv", "SSNI-378-UC.mp4", "bad/path/Other.2001.mkv"],
+        },
+    )
+    assert preview.status_code == 200
+    payload = preview.json()
+    assert payload["samples"] == ["戏梦巴黎.2003.mkv", "SSNI-378-UC.mp4", "Other.2001.mkv"]
+    comparison = {row["name"]: row for row in payload["comparison"]}
+    assert comparison["戏梦巴黎.2003.mkv"]["changed"] is True
+    assert comparison["戏梦巴黎.2003.mkv"]["before"]["suggested_name"] == "戏梦巴黎 (2003)"
+    assert comparison["戏梦巴黎.2003.mkv"]["after"]["suggested_name"] == "戏梦巴黎 [2003]"
+    assert comparison["SSNI-378-UC.mp4"]["changed"] is False
+    assert payload["changed_count"] == 2
+    # 预览不写库
+    assert env.database.get_setting("advanced_rules") is None
+    assert env.database.get_setting("cat3_release_tags") is None
+
+    default_preview = client.post(
+        "/api/settings/recognition/preview", json={"settings": {}, "advanced_rules": draft}
+    )
+    assert default_preview.status_code == 200
+    assert len(default_preview.json()["samples"]) >= len(
+        [
+            "戏梦巴黎",
+        ]
+    )
+    assert any("戏梦巴黎" in name for name in default_preview.json()["samples"])
+
+    empty_samples = client.post(
+        "/api/settings/recognition/preview",
+        json={"settings": {}, "advanced_rules": draft, "samples": []},
+    )
+    assert empty_samples.status_code == 400
+    assert "至少" in empty_samples.json()["detail"]
+
+    bad_regex = deepcopy(draft)
+    bad_regex["jav"]["pattern"] = "("
+    bad = client.post(
+        "/api/settings/recognition/preview",
+        json={"settings": {}, "advanced_rules": bad_regex},
+    )
+    assert bad.status_code == 400
+
+    missing_weight = deepcopy(draft)
+    missing_weight["jav"]["weights"] = {"base": 0.5}
+    bad_weight = client.post(
+        "/api/settings/recognition/preview",
+        json={"settings": {}, "advanced_rules": missing_weight},
+    )
+    assert bad_weight.status_code == 400
+
+    # 应用校验失败的草稿不应写入任何设置
+    applied_bad = client.post(
+        "/api/settings/recognition/apply",
+        json={"settings": draft_settings, "advanced_rules": bad_regex},
+    )
+    assert applied_bad.status_code == 400
+    assert env.database.get_setting("advanced_rules") is None
+    assert env.database.get_setting("cat3_release_tags") is None
+
+    applied = client.post(
+        "/api/settings/recognition/apply",
+        json={"settings": draft_settings, "advanced_rules": draft},
+    )
+    assert applied.status_code == 200
+    result = applied.json()
+    assert result["ok"] is True
+    assert result["advanced_rules"]["naming"]["cat3_chinese"] == "{title} [{year}]"
+    assert env.database.get_setting("advanced_rules") is not None
+    assert "PreviewTag" in env.database.get_setting("cat3_release_tags")
+
+    # 再次读取设置反映最新高级规则与基础列表
+    refreshed = client.get("/api/settings").json()
+    assert refreshed["advanced_rules"]["naming"]["cat3_chinese"] == "{title} [{year}]"
+    items = {item["key"]: item for item in refreshed["config_items"]}
+    assert "PreviewTag" in items["cat3_release_tags"]["value"]
+    assert items["cat3_release_tags"]["override"] is True
+
+    # 恢复高级默认只清除高级规则，不影响基础列表设置
+    reset_advanced = client.post("/api/settings/advanced/reset")
+    assert reset_advanced.status_code == 200
+    assert reset_advanced.json()["advanced_rules"]["naming"]["cat3_chinese"] == env.rules.naming.cat3_chinese
+    assert env.database.get_setting("advanced_rules") is None
+    assert "PreviewTag" in env.database.get_setting("cat3_release_tags")
 
 
 def test_toggle_dry_run_mode_override_and_approve_archives(env, clock):

@@ -54,6 +54,7 @@
   const SETTINGS_TABS = [
     ['general', '运行与扫描'],
     ['recognition', '识别与分类'],
+    ['advanced', '高级规则'],
     ['account', '账号安全'],
     ['system', '目录与说明'],
   ];
@@ -1000,6 +1001,244 @@
     </label>`;
   }
 
+  const JAV_WEIGHT_ENTRIES = [
+    ['base', '基础分'],
+    ['separator_hyphen', '连字符分隔'],
+    ['separator_underscore', '下划线分隔'],
+    ['separator_space', '空格分隔'],
+    ['separator_none', '无分隔'],
+    ['number_length_3_4', '数字长度 3-4'],
+    ['number_length_other', '其他数字长度'],
+    ['suffix_marker', '后缀标记'],
+    ['short_label_no_separator_penalty', '短标签无分隔扣分'],
+    ['domain_penalty', '域名后缀扣分'],
+  ];
+
+  const CAT3_WEIGHT_ENTRIES = [
+    ['title_found', '识别到片名'],
+    ['both_titles_corroborated', '中英文互相印证'],
+    ['year_unique', '年份唯一'],
+    ['clean_structure', '结构清晰'],
+    ['series_prefix_penalty', '系列前缀扣分'],
+    ['multiple_year_penalty', '多个年份扣分'],
+    ['unresolved_after_year_penalty', '年份后未识别扣分'],
+    ['tag_retained_in_title_penalty', '标签残留片名扣分'],
+    ['title_order_penalty', '中英文顺序异常扣分'],
+    ['title_sanitized_penalty', '标题清洗扣分'],
+  ];
+
+  function renderAdvText(label, path, value, options) {
+    const opts = options || {};
+    const help = opts.help ? `<small>${escapeHtml(opts.help)}</small>` : '';
+    return `<label class="field ${opts.full ? 'field-full' : ''}">
+      <span>${escapeHtml(label)}</span>
+      <input type="${opts.type === 'number' ? 'number' : 'text'}" ${opts.type === 'number' ? `inputmode="decimal" step="${opts.step || 'any'}" ${opts.min !== undefined ? `min="${attr(opts.min)}"` : ''} ${opts.max !== undefined ? `max="${attr(opts.max)}"` : ''}` : ''} autocomplete="off" spellcheck="false" data-adv-path="${attr(path)}" data-adv-type="${opts.type === 'number' ? (opts.integer ? 'int' : 'float') : 'text'}" value="${attr(value === undefined || value === null ? '' : value)}">
+      ${help}
+    </label>`;
+  }
+
+  function renderAdvTextarea(label, path, value, options) {
+    const opts = options || {};
+    const rows = opts.rows || 4;
+    const help = opts.help ? `<small>${escapeHtml(opts.help)}</small>` : '';
+    const mono = opts.mono === false ? '' : ' monospace';
+    return `<label class="field ${opts.full !== false ? 'field-full' : ''}">
+      <span>${escapeHtml(label)}</span>
+      <textarea rows="${rows}" class="mono${mono}" spellcheck="false" data-adv-path="${attr(path)}" data-adv-type="${opts.type || 'list'}">${escapeHtml(value || '')}</textarea>
+      ${help}
+    </label>`;
+  }
+
+  function renderAdvList(label, path, values, options) {
+    const opts = options || {};
+    return renderAdvTextarea(label, path, (values || []).join('\n'), {
+      rows: opts.rows || 4,
+      help: opts.help,
+      type: 'list',
+      full: opts.full,
+    });
+  }
+
+  function renderAdvRanges(label, path, ranges, options) {
+    const opts = options || {};
+    const text = (ranges || []).map((pair) => `${pair[0]}-${pair[1]}`).join('\n');
+    return renderAdvTextarea(label, path, text, {
+      rows: opts.rows || 3,
+      help: opts.help,
+      type: 'ranges',
+      full: opts.full,
+    });
+  }
+
+  function renderAdvWeights(group, weights, entries) {
+    const map = weights || {};
+    return `<div class="weights-grid">${entries
+      .map(
+        ([key, label]) => `<label class="field">
+          <span>${escapeHtml(label)}</span>
+          <input type="number" inputmode="decimal" step="0.01" min="0" data-adv-path="${attr(group)}.weights.${attr(key)}" data-adv-type="float" value="${attr(map[key] !== undefined ? map[key] : 0)}">
+        </label>`,
+      )
+      .join('')}</div>`;
+  }
+
+  function renderAdvancedRules(advanced) {
+    const adv = advanced || {};
+    const naming = adv.naming || {};
+    const jav = adv.jav || {};
+    const cat3 = adv.cat3 || {};
+    const scanRules = adv.scan || {};
+    return `
+      <details class="rule-group" open>
+        <summary><span>命名模板</span><small>CAT3 目录与视频基名格式</small></summary>
+        <div class="rule-group-body">
+          <div class="form-grid two">
+            ${renderAdvText('中文命名模板', 'naming.cat3_chinese', naming.cat3_chinese, { help: '必须包含 {title} 与 {year}，例如 {title} ({year})' })}
+            ${renderAdvText('英文命名模板', 'naming.cat3_english', naming.cat3_english, { help: '必须包含 {title} 与 {year}，例如 {title} ({year})' })}
+          </div>
+          <p class="form-hint">实际目录名与视频基名使用模板结果，视频扩展名保持原格式。</p>
+        </div>
+      </details>
+
+      <details class="rule-group" open>
+        <summary><span>JAV 番号识别规则</span><small>正则、排除标签、号段与置信度权重</small></summary>
+        <div class="rule-group-body">
+          ${renderAdvTextarea('番号正则', 'jav.pattern', jav.pattern, { rows: 3, type: 'text', help: '必须包含命名分组 (?P<label>...) (?P<sep>...) (?P<number>...) (?P<marker>...)；编译时忽略大小写' })}
+          <div class="form-grid three" style="margin-top:14px">
+            ${renderAdvList('后缀标记', 'jav.suffix_markers', jav.suffix_markers, { help: '如 UC / CH / C / U，每行一个' })}
+            ${renderAdvList('排除标签', 'jav.exclude_labels', jav.exclude_labels, { help: '这些字母组合不当作番号，每行一个' })}
+            ${renderAdvList('域名后缀', 'jav.domain_suffixes', jav.domain_suffixes, { help: '候选番号后紧跟这些域名后缀时重罚' })}
+          </div>
+          <div class="form-grid two" style="margin-top:14px">
+            ${renderAdvRanges('排除号段', 'jav.reject_number_ranges', jav.reject_number_ranges, { help: '每行 "最小-最大"，如 1900-2099，避免把年份当番号' })}
+            <div></div>
+          </div>
+          <h3 class="subhead" style="margin-top:16px">置信度权重</h3>
+          ${renderAdvWeights('jav', jav.weights, JAV_WEIGHT_ENTRIES)}
+        </div>
+      </details>
+
+      <details class="rule-group" open>
+        <summary><span>CAT3 标题与年份规则</span><small>年份范围、标签正则/列表、系列规则与权重</small></summary>
+        <div class="rule-group-body">
+          <div class="form-grid two">
+            ${renderAdvText('年份下限', 'cat3.year_min', cat3.year_min, { type: 'number', integer: true, min: 1000, max: 9999, help: '允许识别的最早年份' })}
+            ${renderAdvText('年份上限', 'cat3.year_max', cat3.year_max, { type: 'number', integer: true, min: 1000, max: 9999, help: '允许识别的最晚年份' })}
+          </div>
+          <div class="form-grid two" style="margin-top:14px">
+            ${renderAdvTextarea('标签正则', 'cat3.tag_patterns', (cat3.tag_patterns || []).join('\n'), { rows: 4, help: '每行一个正则（不区分大小写），用于匹配分辨率/编码等标签' })}
+            ${renderAdvList('歧义标签', 'cat3.ambiguous_tags', cat3.ambiguous_tags, { help: '可能属于片名的词；仅在英文片名末尾且剥离后仍保留标题时才剥离' })}
+          </div>
+          <div class="form-grid three" style="margin-top:14px">
+            ${renderAdvList('括号内标签', 'cat3.bracket_tags', cat3.bracket_tags, { help: '出现在括号内时视为标签而非标题' })}
+            ${renderAdvList('系列关键词', 'cat3.series_keywords', cat3.series_keywords, { help: '如 三部曲 / 系列 / 合集' })}
+            ${renderAdvList('系列分隔符', 'cat3.series_separators', cat3.series_separators, { help: '如 ~，每行一个' })}
+          </div>
+          <h3 class="subhead" style="margin-top:16px">置信度权重</h3>
+          ${renderAdvWeights('cat3', cat3.weights, CAT3_WEIGHT_ENTRIES)}
+        </div>
+      </details>
+
+      <details class="rule-group" open>
+        <summary><span>扫描与伴随文件识别</span><small>FFprobe 可执行文件与伴随文件扩展名</small></summary>
+        <div class="rule-group-body">
+          <div class="form-grid two">
+            ${renderAdvText('FFprobe 可执行文件', 'scan.ffprobe_executable', scanRules.ffprobe_executable, { help: '默认 ffprobe（镜像内已安装）；也可填绝对路径' })}
+            <div></div>
+          </div>
+          <div class="form-grid three" style="margin-top:14px">
+            ${renderAdvList('字幕扩展名', 'scan.subtitle_extensions', scanRules.subtitle_extensions, { help: '保留为伴随字幕文件' })}
+            ${renderAdvList('图片扩展名', 'scan.image_extensions', scanRules.image_extensions, { help: '封面/图片伴随文件' })}
+            ${renderAdvList('NFO 扩展名', 'scan.nfo_extensions', scanRules.nfo_extensions, { help: '媒体信息文件' })}
+          </div>
+        </div>
+      </details>
+    `;
+  }
+
+  function collectRuntimeSettings(root) {
+    const values = {};
+    $$('[data-config-key]', root).forEach((input) => {
+      const key = input.dataset.configKey;
+      const type = input.dataset.configType;
+      if (type === 'bool') {
+        values[key] = input.checked;
+      } else if (type === 'int') {
+        const number = Number(input.value);
+        if (input.value.trim() === '' || !Number.isInteger(number)) {
+          throw new Error(`${key} 必须是整数`);
+        }
+        values[key] = number;
+      } else if (type === 'float') {
+        const number = Number(input.value);
+        if (input.value.trim() === '' || Number.isNaN(number)) {
+          throw new Error(`${key} 必须是数字`);
+        }
+        values[key] = number;
+      } else if (type === 'list') {
+        values[key] = input.value
+          .split(/\r?\n|,/)
+          .map((entry) => entry.trim())
+          .filter(Boolean);
+      }
+    });
+    return values;
+  }
+
+  function collectAdvancedRules(root) {
+    const result = { naming: {}, jav: { weights: {} }, cat3: { weights: {} }, scan: {} };
+    $$('[data-adv-path]', root).forEach((input) => {
+      const parts = input.dataset.advPath.split('.');
+      const type = input.dataset.advType;
+      let value;
+      if (type === 'list') {
+        value = input.value
+          .split(/\r?\n|,/)
+          .map((entry) => entry.trim())
+          .filter(Boolean);
+      } else if (type === 'ranges') {
+        value = input.value
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .map((line) => {
+            const match = line.match(/^(\d+)\s*[-~,]\s*(\d+)$/);
+            if (!match) {
+              throw new Error(`号段格式错误: ${line}（应为 最小-最大）`);
+            }
+            const low = Number(match[1]);
+            const high = Number(match[2]);
+            if (low > high) {
+              throw new Error(`号段最小值不能大于最大值: ${line}`);
+            }
+            return [low, high];
+          });
+      } else if (type === 'int') {
+        const number = Number(input.value);
+        if (input.value.trim() === '' || !Number.isInteger(number)) {
+          throw new Error(`${input.dataset.advPath} 必须是整数`);
+        }
+        value = number;
+      } else if (type === 'float') {
+        const number = Number(input.value);
+        if (input.value.trim() === '' || Number.isNaN(number)) {
+          throw new Error(`${input.dataset.advPath} 必须是数字`);
+        }
+        value = number;
+      } else {
+        value = input.value.trim();
+      }
+      if (parts.length === 3) {
+        const [section, sub, key] = parts;
+        result[section][sub][key] = value;
+      } else {
+        const [section, key] = parts;
+        result[section][key] = value;
+      }
+    });
+    return result;
+  }
+
   function activateSettingsTab(tab, updateHistory) {
     if (!SETTINGS_TABS.some(([value]) => value === tab)) tab = 'general';
     state.settingsTab = tab;
@@ -1030,6 +1269,8 @@
       const configMap = {};
       configItems.forEach((item) => { configMap[item.key] = item; });
       const field = (key, extraClass) => (configMap[key] ? renderConfigSetting(configMap[key], extraClass) : '');
+      const advancedRules = data.advanced_rules || {};
+      const advancedHtml = renderAdvancedRules(advancedRules);
       const activeTab = SETTINGS_TABS.some(([value]) => value === state.settingsTab)
         ? state.settingsTab
         : 'general';
@@ -1136,10 +1377,23 @@
               </div>
             </div>
 
+            <p class="form-hint">修改后点击「预览并应用」，确认预览结果后才会写入运行时设置。</p>
             <p class="form-error runtime-error" role="alert" hidden></p>
             <div class="settings-pane-actions">
-              <button class="btn btn-outline btn-sm" type="button" data-runtime-reset>恢复默认</button>
-              <button class="btn btn-primary btn-sm" type="button" data-runtime-save>保存参数</button>
+              <button class="btn btn-outline btn-sm" type="button" data-runtime-reset>恢复基础默认</button>
+              <button class="btn btn-primary btn-sm" type="button" data-recognition-preview>预览并应用</button>
+            </div>
+          </section>
+
+          <section class="settings-pane" data-settings-pane="advanced" ${activeTab === 'advanced' ? '' : 'hidden'}>
+            <div class="settings-advanced-intro">
+              高级规则会直接影响所有新分析条目的识别与命名。修改后请先点击「预览并应用」，查看样本在当前规则与应用后规则下的分类差异，再确认保存。
+            </div>
+            ${advancedHtml}
+            <p class="form-error runtime-error" role="alert" hidden></p>
+            <div class="settings-pane-actions">
+              <button class="btn btn-outline btn-sm" type="button" data-advanced-reset>恢复高级默认</button>
+              <button class="btn btn-primary btn-sm" type="button" data-recognition-preview>预览并应用</button>
             </div>
           </section>
 
@@ -1221,21 +1475,21 @@
             <div class="card panel settings-section">
               <div class="section-head">
                 <div>
-                  <h2>高级识别规则边界</h2>
-                  <p class="hint">常用列表可在「识别与分类」热更新；高级规则维护在 rules.yaml 中。</p>
+                  <h2>rules.yaml 与高级规则说明</h2>
+                  <p class="hint">WebUI 保存的识别与高级规则以运行时覆盖存储于 SQLite，优先级高于 rules.yaml；恢复默认即回到文件默认值。</p>
                 </div>
               </div>
               <div class="review-reason">${escapeHtml(rulesInfo.note || '')}</div>
               <div class="path-list" style="margin-top:12px">
                 <div class="path-row">
-                  <div class="path-label"><strong>容器内规则文件</strong><small>只读挂载</small></div>
+                  <div class="path-label"><strong>容器内规则文件</strong><small>基础默认（只读挂载）</small></div>
                   <div class="path-value"><code>${escapeHtml(rulesInfo.container_file || '/app/config/rules.yaml')}</code></div>
-                  <div class="path-status">${badge('重启生效', 'neutral')}</div>
+                  <div class="path-status">${badge('文件默认', 'neutral')}</div>
                 </div>
                 <div class="path-row">
-                  <div class="path-label"><strong>宿主机规则文件</strong><small>appdata</small></div>
+                  <div class="path-label"><strong>宿主机规则文件</strong><small>appdata，修改后需重启</small></div>
                   <div class="path-value"><code>${escapeHtml(rulesInfo.host_file || '')}</code></div>
-                  <div class="path-status">${badge('高级规则', 'warning')}</div>
+                  <div class="path-status">${badge('基础默认', 'neutral')}</div>
                 </div>
               </div>
             </div>
@@ -1276,6 +1530,8 @@
 
       const runtimeSaveButtons = $$('[data-runtime-save]', container);
       const runtimeResetButtons = $$('[data-runtime-reset]', container);
+      const advancedResetButtons = $$('[data-advanced-reset]', container);
+      const previewButtons = $$('[data-recognition-preview]', container);
       const runtimeErrorNodes = $$('.runtime-error', container);
       const setRuntimeError = (message) => {
         runtimeErrorNodes.forEach((node) => {
@@ -1288,40 +1544,17 @@
           button.disabled = busy;
           button.textContent = busy ? '保存中…' : '保存参数';
         });
-        runtimeResetButtons.forEach((button) => {
-          button.disabled = busy;
-        });
+        runtimeResetButtons.forEach((button) => { button.disabled = busy; });
+        advancedResetButtons.forEach((button) => { button.disabled = busy; });
+        previewButtons.forEach((button) => { button.disabled = busy; });
       };
 
       runtimeSaveButtons.forEach((button) => {
         button.addEventListener('click', async () => {
           setRuntimeError('');
-          const values = {};
+          let values = {};
           try {
-            $$('[data-config-key]', container).forEach((input) => {
-              const key = input.dataset.configKey;
-              const type = input.dataset.configType;
-              if (type === 'bool') {
-                values[key] = input.checked;
-              } else if (type === 'int') {
-                const number = Number(input.value);
-                if (input.value.trim() === '' || !Number.isInteger(number)) {
-                  throw new Error(`${key} 必须是整数`);
-                }
-                values[key] = number;
-              } else if (type === 'float') {
-                const number = Number(input.value);
-                if (input.value.trim() === '' || Number.isNaN(number)) {
-                  throw new Error(`${key} 必须是数字`);
-                }
-                values[key] = number;
-              } else if (type === 'list') {
-                values[key] = input.value
-                  .split(/\r?\n|,/)
-                  .map((entry) => entry.trim())
-                  .filter(Boolean);
-              }
-            });
+            values = collectRuntimeSettings($('[data-settings-pane="general"]', container));
           } catch (err) {
             setRuntimeError(err.message);
             return;
@@ -1329,7 +1562,7 @@
           setRuntimeBusy(true);
           try {
             await api('/api/settings/runtime', { method: 'POST', body: { settings: values } });
-            toast('扫描与识别参数已保存，后台将在下一周期生效', 'success');
+            toast('扫描与探测参数已保存，后台将在下一周期生效', 'success');
             await refreshOverviewQuiet();
             await loadSettings();
           } catch (err) {
@@ -1341,16 +1574,49 @@
 
       runtimeResetButtons.forEach((button) => {
         button.addEventListener('click', async () => {
-          if (!window.confirm('确认恢复所有扫描与识别参数为配置文件默认值？')) return;
-          runtimeResetButtons.forEach((item) => { item.disabled = true; });
+          if (!window.confirm('确认恢复所有扫描、分类与基础识别参数为配置文件默认值？（不影响高级规则与账号）')) return;
+          setRuntimeBusy(true);
           try {
             await api('/api/settings/runtime/reset', { method: 'POST' });
-            toast('已恢复默认运行参数', 'success');
+            toast('已恢复基础默认参数', 'success');
             await loadSettings();
           } catch (err) {
             if (err.status !== 401) toast(err.message || '恢复失败', 'error');
-            runtimeResetButtons.forEach((item) => { item.disabled = false; });
+            setRuntimeBusy(false);
           }
+        });
+      });
+
+      advancedResetButtons.forEach((button) => {
+        button.addEventListener('click', async () => {
+          if (!window.confirm('确认恢复所有高级规则为 rules.yaml 默认值？')) return;
+          setRuntimeBusy(true);
+          try {
+            await api('/api/settings/advanced/reset', { method: 'POST' });
+            toast('已恢复高级规则默认值', 'success');
+            await loadSettings();
+          } catch (err) {
+            if (err.status !== 401) toast(err.message || '恢复失败', 'error');
+            setRuntimeBusy(false);
+          }
+        });
+      });
+
+      previewButtons.forEach((button) => {
+        button.addEventListener('click', () => {
+          setRuntimeError('');
+          let draft;
+          try {
+            draft = {
+              settings: collectRuntimeSettings($('[data-settings-pane="recognition"]', container)),
+              advanced_rules: collectAdvancedRules($('[data-settings-pane="advanced"]', container)),
+            };
+          } catch (err) {
+            setRuntimeError(err.message);
+            toast(err.message, 'error');
+            return;
+          }
+          openRecognitionPreview(draft);
         });
       });
 
@@ -1441,6 +1707,158 @@
       if (err.status !== 401) {
         showEmpty(container, '设置加载失败', err.message || '请稍后重试');
       }
+    }
+  }
+
+  function previewResultHtml(result) {
+    const auto = result.decision === 'AUTO_CANDIDATE';
+    const decisionLabel = auto ? '自动归档候选' : '需人工审核';
+    const tone = auto ? 'success' : 'warning';
+    const typeTone = result.media_type === 'JAV' ? 'primary' : result.media_type === 'CAT3' ? 'info' : 'neutral';
+    const name = result.suggested_name || '（无正式名称）';
+    const warnings = (result.warnings || []).length
+      ? `<span>告警：${escapeHtml(result.warnings.join('；'))}</span>`
+      : '';
+    return `<div class="preview-result">
+      <div class="preview-result-head">
+        ${badge(result.media_type || 'UNKNOWN', typeTone)}
+        <strong>${escapeHtml(name)}</strong>
+        ${badge(decisionLabel, tone)}
+      </div>
+      <div class="item-meta">
+        <span>置信度 ${Number(result.confidence || 0).toFixed(2)}</span>
+        ${warnings}
+      </div>
+    </div>`;
+  }
+
+  let pendingRecognitionDraft = null;
+
+  function renderPreviewModal(preview, draft) {
+    const comparison = preview.comparison || [];
+    const rows = comparison.length
+      ? comparison
+          .map(
+            (row) => `<div class="preview-row ${row.changed ? 'is-changed' : ''}">
+              <div class="preview-row-head">
+                <span class="preview-name">${escapeHtml(row.name)}</span>
+                ${row.changed ? badge('结果变化', 'warning') : badge('无变化', 'neutral')}
+              </div>
+              <div class="preview-compare">
+                <div class="preview-side"><span class="preview-tag">当前规则</span>${previewResultHtml(row.before)}</div>
+                <div class="preview-arrow">→</div>
+                <div class="preview-side"><span class="preview-tag">应用后规则</span>${previewResultHtml(row.after)}</div>
+              </div>
+            </div>`,
+          )
+          .join('')
+      : '<div class="empty-state"><strong>没有可预览的样本</strong></div>';
+    const samplesText = (preview.samples || []).join('\n');
+
+    openModal(`<div class="modal preview-modal" role="dialog" aria-modal="true" aria-labelledby="preview-modal-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="preview-modal-title">识别结果预览</h2>
+          <p>以下为应用草稿规则后对新文件名与现有条目的分类效果，尚未保存。</p>
+        </div>
+        <button class="icon-btn" id="preview-close" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="preview-toolbar">
+        <label class="field" for="preview-samples">
+          <span>测试文件名（每行一个，可修改后重新生成预览）</span>
+          <textarea id="preview-samples" rows="4" class="mono" spellcheck="false">${escapeHtml(samplesText)}</textarea>
+        </label>
+        <div class="settings-actions" style="margin-top:10px">
+          <button class="btn btn-outline btn-sm" id="preview-refresh-btn" type="button">重新生成预览</button>
+          ${badge(`${preview.changed_count || 0} 项结果变化`, preview.changed_count ? 'warning' : 'success')}
+        </div>
+      </div>
+      <div class="preview-list">${rows}</div>
+      <div class="settings-pane-actions" style="margin-top:18px">
+        <button class="btn btn-outline" id="preview-cancel-btn" type="button">取消</button>
+        <button class="btn btn-primary" id="preview-apply-btn" type="button">确认应用设置</button>
+      </div>
+    </div>`);
+
+    const root = byId('modal-root');
+    root.onclick = (event) => {
+      if (event.target === root) {
+        pendingRecognitionDraft = null;
+        closeModal();
+      }
+    };
+    byId('preview-close').addEventListener('click', () => {
+      pendingRecognitionDraft = null;
+      closeModal();
+    });
+    byId('preview-cancel-btn').addEventListener('click', () => {
+      pendingRecognitionDraft = null;
+      closeModal();
+    });
+    byId('preview-refresh-btn').addEventListener('click', async () => {
+      const samples = byId('preview-samples')
+        .value.split(/\r?\n/)
+        .map((entry) => entry.trim())
+        .filter(Boolean);
+      if (!samples.length) {
+        toast('请至少提供一个测试文件名', 'error');
+        return;
+      }
+      const button = byId('preview-refresh-btn');
+      button.disabled = true;
+      button.textContent = '预览中…';
+      pendingRecognitionDraft = { ...draft, samples };
+      try {
+        const updated = await api('/api/settings/recognition/preview', {
+          method: 'POST',
+          body: {
+            settings: draft.settings,
+            advanced_rules: draft.advanced_rules,
+            samples,
+          },
+        });
+        renderPreviewModal(updated, { ...draft, samples });
+      } catch (err) {
+        if (err.status !== 401) toast(err.message || '预览失败', 'error');
+        button.disabled = false;
+        button.textContent = '重新生成预览';
+      }
+    });
+    byId('preview-apply-btn').addEventListener('click', async () => {
+      const button = byId('preview-apply-btn');
+      button.disabled = true;
+      button.textContent = '应用中…';
+      try {
+        await api('/api/settings/recognition/apply', {
+          method: 'POST',
+          body: { settings: draft.settings, advanced_rules: draft.advanced_rules },
+        });
+        toast('识别规则已应用，后台将在下一周期生效', 'success');
+        pendingRecognitionDraft = null;
+        closeModal();
+        await refreshOverviewQuiet();
+        await loadSettings();
+      } catch (err) {
+        if (err.status !== 401) toast(err.message || '应用失败', 'error');
+        button.disabled = false;
+        button.textContent = '确认应用设置';
+      }
+    });
+  }
+
+  async function openRecognitionPreview(draft) {
+    pendingRecognitionDraft = draft;
+    openModal(`<div class="modal preview-modal"><div class="loading"><div class="spinner"></div>正在生成识别预览…</div></div>`);
+    try {
+      const preview = await api('/api/settings/recognition/preview', {
+        method: 'POST',
+        body: { settings: draft.settings, advanced_rules: draft.advanced_rules },
+      });
+      renderPreviewModal(preview, draft);
+    } catch (err) {
+      pendingRecognitionDraft = null;
+      closeModal();
+      if (err.status !== 401) toast(err.message || '生成预览失败', 'error');
     }
   }
 

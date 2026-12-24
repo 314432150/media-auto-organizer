@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -12,8 +13,13 @@ from app.models import Decision, MediaType
 from app.recognizers.classifier import classify
 from app.runtime_settings import (
     RuntimeSettingError,
+    advanced_rules_snapshot,
+    apply_advanced_rules,
+    build_draft_config_rules,
     effective_config_rules,
+    reset_advanced_rules,
     reset_runtime_settings,
+    save_advanced_rules,
     save_runtime_settings,
     settings_items,
     validate_runtime_setting,
@@ -193,3 +199,89 @@ def test_classification_runtime_overrides(env):
     )
     strict = classify("SSNI-378-UC.mp4", effective_config, effective_rules)
     assert strict.decision is Decision.REVIEW_REQUIRED
+
+
+def test_advanced_rules_override_validation_effective_and_reset(env):
+    snapshot = advanced_rules_snapshot(env.rules)
+    assert set(snapshot) == {"naming", "jav", "cat3", "scan"}
+    assert snapshot["naming"]["cat3_chinese"] == env.rules.naming.cat3_chinese
+    assert set(snapshot["jav"]["weights"]) == set(env.rules.jav.weights)
+    assert set(snapshot["cat3"]["weights"]) == set(env.rules.cat3.weights)
+    assert snapshot["scan"]["ffprobe_executable"] == env.rules.scan.ffprobe_executable
+
+    draft = deepcopy(snapshot)
+    draft["naming"]["cat3_chinese"] = "{title} [{year}]"
+    draft["jav"]["weights"]["base"] = 0.5
+    draft["cat3"]["year_min"] = 1950
+    draft["scan"]["nfo_extensions"] = ["nfo", "xml"]
+
+    validated = save_advanced_rules(
+        env.database, env.rules, draft, "2026-01-01T00:00:00+00:00"
+    )
+    assert validated.naming.cat3_chinese == "{title} [{year}]"
+    effective_config, effective_rules = effective_config_rules(
+        env.database, env.config, env.rules
+    )
+    assert effective_rules.naming.cat3_chinese == "{title} [{year}]"
+    assert effective_rules.jav.weights["base"] == 0.5
+    assert effective_rules.cat3.year_min == 1950
+    assert effective_rules.scan.nfo_extensions == frozenset({"nfo", "xml"})
+    # 未覆盖的高级字段保持默认
+    assert effective_rules.naming.cat3_english == env.rules.naming.cat3_english
+    assert effective_rules.scan.ffprobe_executable == env.rules.scan.ffprobe_executable
+
+    roundtrip = advanced_rules_snapshot(effective_rules)
+    assert roundtrip["naming"]["cat3_chinese"] == "{title} [{year}]"
+    assert roundtrip["jav"]["weights"]["base"] == 0.5
+
+    for bad in [
+        {"naming": {"cat3_chinese": "{title} 缺少年份"}},
+        {"jav": {"pattern": "("}},
+        {"jav": {"weights": {"base": 0.5}}},
+        {"cat3": {"year_min": 2020, "year_max": 2000}},
+        {"unknown": {}},
+        {"jav": {"unknown_field": []}},
+    ]:
+        with pytest.raises(RuntimeSettingError):
+            apply_advanced_rules(env.rules, bad)
+
+    with pytest.raises(RuntimeSettingError):
+        build_draft_config_rules(
+            env.database,
+            env.config,
+            env.rules,
+            {},
+            {"jav": {"pattern": "missing_groups"}},
+        )
+
+    reset_advanced_rules(env.database)
+    effective_config, effective_rules = effective_config_rules(
+        env.database, env.config, env.rules
+    )
+    assert effective_rules.naming.cat3_chinese == env.rules.naming.cat3_chinese
+    assert env.database.get_setting("advanced_rules") is None
+
+
+def test_advanced_naming_template_applies_to_scanner(env, clock):
+    _write(env.download / "戏梦巴黎.2003.mkv", b"video")
+    draft = advanced_rules_snapshot(env.rules)
+    draft["naming"]["cat3_chinese"] = "{title} [{year}]"
+    save_advanced_rules(env.database, env.rules, draft, "2026-01-01T00:00:00+00:00")
+    save_runtime_settings(
+        env.database,
+        {"scan_stable_seconds": 1},
+        "2026-01-01T00:00:00+00:00",
+    )
+    scanner = Scanner(
+        env.config,
+        env.rules,
+        env.database,
+        clock=clock,
+        analyzer=Analyzer(env.config, env.rules, probe=_probe_ok),
+    )
+    assert scanner.scan_once().new_items == 1
+    clock.advance(2)
+    summary = scanner.scan_once()
+    assert summary.classified == 1
+    item = env.database.get_item_by_source_path(str(env.download / "戏梦巴黎.2003.mkv"))
+    assert item["cleaned_title"] == "戏梦巴黎 [2003]"

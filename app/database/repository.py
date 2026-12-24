@@ -695,6 +695,18 @@ class Database:
             rows = conn.execute(query, params).fetchall()
             return [dict(row) for row in rows]
 
+    def list_primary_file_names(self, limit: int = 12) -> list[str]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT source_path FROM media_files
+                WHERE is_primary = 1
+                ORDER BY id DESC LIMIT ?
+                """,
+                (max(1, min(int(limit), 50)),),
+            ).fetchall()
+            return [str(row["source_path"]) for row in rows]
+
     def count_items_by_status(self) -> dict[str, int]:
         with self._connect() as conn:
             rows = conn.execute(
@@ -718,7 +730,9 @@ class Database:
             ).fetchone()
             return str(row["value"]) if row is not None else None
 
-    def set_setting(self, key: str, value: str, now_iso: str) -> None:
+    def set_setting(
+        self, key: str, value: str, now_iso: str, *, log_result: Optional[str] = None
+    ) -> None:
         with self._connect() as conn:
             conn.execute(
                 """
@@ -729,7 +743,13 @@ class Database:
                 """,
                 (key, value, now_iso),
             )
-            self._log(conn, None, "SETTING_CHANGE", now_iso, result=f"{key}={value}")
+            self._log(
+                conn,
+                None,
+                "SETTING_CHANGE",
+                now_iso,
+                result=log_result if log_result is not None else f"{key}={value}",
+            )
 
     def delete_settings(self, keys: Sequence[str]) -> None:
         if not keys:

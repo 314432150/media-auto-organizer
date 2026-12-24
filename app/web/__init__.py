@@ -20,13 +20,14 @@ from typing import Any, Optional
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..archive import ArchiveEngine
 from ..cli import _format_archive_summary, _format_scan_summary
 from ..config import AppConfig, Rules
 from ..database import Database
 from ..logging_setup import configure_logging, get_logger
+from ..recognizers.classifier import classify
 from ..review import (
     ReviewError,
     approve_review_task,
@@ -37,10 +38,16 @@ from ..review import (
 )
 from ..runtime_settings import (
     RuntimeSettingError,
+    advanced_rules_snapshot,
+    apply_advanced_rules,
+    build_draft_config_rules,
     effective_config_rules,
+    reset_advanced_rules,
     reset_runtime_settings,
+    save_advanced_rules,
     save_runtime_settings,
     settings_items,
+    validate_runtime_setting,
 )
 from ..scanner import ScanError, Scanner
 from .security import (
@@ -210,6 +217,25 @@ class RuntimeSettingsRequest(BaseModel):
     settings: dict[str, Any]
 
 
+class RecognitionDraftRequest(BaseModel):
+    settings: dict[str, Any] = Field(default_factory=dict)
+    advanced_rules: Optional[dict[str, Any]] = None
+
+
+class RecognitionPreviewRequest(RecognitionDraftRequest):
+    samples: Optional[list[str]] = None
+
+
+DEFAULT_PREVIEW_SAMPLES = [
+    "[戏梦巴黎].The.Dreamers.2003.UNCUT.BluRay.720p.x264.AC3-CMCT.mkv",
+    "监禁姐妹教师.Confinement.Sister.Teachers.2006.HD720P.H264.AAC.Japanese.CHS.mkv",
+    "The.Dreamers.2003.UNCUT.BluRay.720p.x264.AC3-CMCT.mkv",
+    "性愛三部曲~愛神 Eros [中文字幕].mp4",
+    "SSNI-378-UC.mp4",
+    "hmn-204ch.mp4",
+]
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -363,11 +389,29 @@ def create_app(
             "dry_run": effective_dry_run(),
         }
 
+    def _summarize_classification(result) -> dict[str, Any]:
+        return {
+            "media_type": result.media_type.value,
+            "suggested_name": result.suggested_name,
+            "confidence": round(float(result.confidence), 4),
+            "decision": result.decision.value,
+            "warnings": list(result.warnings),
+        }
+
+    def _default_preview_samples() -> list[str]:
+        samples = list(DEFAULT_PREVIEW_SAMPLES)
+        for path in database.list_primary_file_names(limit=12):
+            name = Path(path).name
+            if name and name not in samples:
+                samples.append(name)
+        return samples
+
     @app.get("/api/settings")
     def get_settings(user: str = Depends(current_user)) -> dict[str, Any]:
         auth = current_auth()
         override_raw = database.get_setting("dry_run")
         download_path = config.paths.download
+        _, effective_rules = effective_config_rules(database, config, rules)
         paths = [
             {
                 "label": "扫描源目录（下载收件箱）",
@@ -412,14 +456,15 @@ def create_app(
             "min_password_length": MIN_PASSWORD_LENGTH,
             "username_rule": USERNAME_RULE_TEXT,
             "config_items": settings_items(database, config, rules),
+            "advanced_rules": advanced_rules_snapshot(effective_rules),
             "paths": paths,
             "rules_info": {
                 "container_file": "/app/config/rules.yaml",
                 "host_file": "/vol1/1000/docker/appdata/media-organizer/config/rules.yaml",
                 "note": (
-                    "视频扩展名、忽略后缀、CAT3 发行标签可在「扫描与识别参数」中热更新；"
-                    "JAV 正则/排除标签/权重、CAT3 权重/系列关键词/命名模板等高级规则需修改 "
-                    "rules.yaml 并重启容器。"
+                    "识别规则与高级规则均可在此页编辑，保存前先展示分类预览；修改以 SQLite 运行时覆盖保存，"
+                    "优先于 rules.yaml。rules.yaml 仍作为基础默认值，可直接编辑后重启生效；"
+                    "在 WebUI 中恢复默认会重新读取 rules.yaml。"
                 ),
             },
         }
@@ -455,6 +500,102 @@ def create_app(
         return {
             "ok": True,
             "config_items": settings_items(database, config, rules),
+        }
+
+    @app.post("/api/settings/recognition/preview")
+    def preview_recognition(
+        payload: RecognitionPreviewRequest, user: str = Depends(current_user)
+    ) -> dict[str, Any]:
+        try:
+            draft_config, draft_rules = build_draft_config_rules(
+                database,
+                config,
+                rules,
+                payload.settings,
+                payload.advanced_rules,
+            )
+        except RuntimeSettingError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        current_config, current_rules = effective_config_rules(database, config, rules)
+        if payload.samples is not None:
+            raw_samples = [
+                Path(sample.strip()).name or sample.strip()
+                for sample in payload.samples
+                if isinstance(sample, str) and sample.strip()
+            ]
+            if not raw_samples:
+                raise HTTPException(status_code=400, detail="请至少提供一个用于预览的文件名")
+            if len(raw_samples) > 100:
+                raise HTTPException(status_code=400, detail="预览样本最多 100 个")
+            samples = raw_samples
+        else:
+            samples = _default_preview_samples()
+
+        comparison: list[dict[str, Any]] = []
+        for sample in samples:
+            before = _summarize_classification(classify(sample, current_config, current_rules))
+            after = _summarize_classification(classify(sample, draft_config, draft_rules))
+            comparison.append(
+                {
+                    "name": sample,
+                    "before": before,
+                    "after": after,
+                    "changed": before != after,
+                }
+            )
+        return {
+            "samples": samples,
+            "comparison": comparison,
+            "changed_count": sum(1 for row in comparison if row["changed"]),
+        }
+
+    @app.post("/api/settings/recognition/apply")
+    def apply_recognition(
+        payload: RecognitionDraftRequest,
+        request: Request,
+        user: str = Depends(current_user),
+    ) -> dict[str, Any]:
+        now = _now_iso()
+        try:
+            validated_settings = {
+                key: validate_runtime_setting(key, value)
+                for key, value in payload.settings.items()
+            }
+            if payload.advanced_rules is not None:
+                apply_advanced_rules(rules, payload.advanced_rules)
+            build_draft_config_rules(
+                database,
+                config,
+                rules,
+                validated_settings,
+                payload.advanced_rules,
+            )
+        except RuntimeSettingError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        if validated_settings:
+            save_runtime_settings(database, validated_settings, now)
+        if payload.advanced_rules is not None:
+            save_advanced_rules(database, rules, payload.advanced_rules, now)
+        wake_worker(request)
+        _, effective_rules = effective_config_rules(database, config, rules)
+        return {
+            "ok": True,
+            "config_items": settings_items(database, config, rules),
+            "advanced_rules": advanced_rules_snapshot(effective_rules),
+            "dry_run": effective_dry_run(),
+        }
+
+    @app.post("/api/settings/advanced/reset")
+    def reset_advanced_rules_endpoint(
+        request: Request, user: str = Depends(current_user)
+    ) -> dict[str, Any]:
+        reset_advanced_rules(database)
+        wake_worker(request)
+        _, effective_rules = effective_config_rules(database, config, rules)
+        return {
+            "ok": True,
+            "advanced_rules": advanced_rules_snapshot(effective_rules),
         }
 
     @app.post("/api/settings/dry-run")
