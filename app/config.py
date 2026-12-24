@@ -384,6 +384,21 @@ def _parse_naming(data: Mapping[str, Any]) -> NamingTemplates:
     return NamingTemplates(cat3_chinese=chinese, cat3_english=english)
 
 
+_MAX_REGEX_PATTERN_LENGTH = 1000
+_NESTED_QUANTIFIER_RE = re.compile(r"\([^()]*[+*][^()]*\)\s*(?:[+*]|\{\d*,?\d*\})")
+
+
+def _check_regex_safety(pattern: str, where: str) -> None:
+    if len(pattern) > _MAX_REGEX_PATTERN_LENGTH:
+        raise ConfigError(
+            f"{where} 长度不能超过 {_MAX_REGEX_PATTERN_LENGTH} 个字符，当前 {len(pattern)}"
+        )
+    if _NESTED_QUANTIFIER_RE.search(pattern):
+        raise ConfigError(
+            f"{where} 疑似包含嵌套量词（如 (a+)+），可能导致回溯卡顿，请简化为更安全的正则"
+        )
+
+
 def _parse_jav_rules(data: Mapping[str, Any]) -> JavRules:
     mapping = _expect_mapping(data, "rules.jav")
     _check_keys(
@@ -400,6 +415,7 @@ def _parse_jav_rules(data: Mapping[str, Any]) -> JavRules:
     )
 
     pattern = _req_str(mapping, "pattern", "rules.jav")
+    _check_regex_safety(pattern, "rules.jav.pattern")
     try:
         compiled = re.compile(pattern, re.IGNORECASE)
     except re.error as exc:
@@ -472,10 +488,12 @@ def _parse_cat3_rules(data: Mapping[str, Any]) -> Cat3Rules:
     release_tags = tuple(_req_str_list(mapping, "release_tags", "rules.cat3"))
     tag_patterns = tuple(_req_str_list(mapping, "tag_patterns", "rules.cat3"))
     for index, pattern in enumerate(tag_patterns):
+        where = f"rules.cat3.tag_patterns[{index}]"
+        _check_regex_safety(pattern, where)
         try:
             re.compile(pattern, re.IGNORECASE)
         except re.error as exc:
-            raise ConfigError(f"rules.cat3.tag_patterns[{index}] 不是合法正则: {exc}") from exc
+            raise ConfigError(f"{where} 不是合法正则: {exc}") from exc
 
     ambiguous_tags = frozenset(
         item.lower()

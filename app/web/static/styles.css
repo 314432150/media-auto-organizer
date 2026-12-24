@@ -1481,6 +1481,102 @@ textarea:focus-visible {
   margin-top: 2px;
 }
 
+.feature-head-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.quick-test-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.quick-test-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.quick-test-result {
+  margin-top: 12px;
+}
+
+.weight-preset-box {
+  margin-top: 6px;
+}
+
+.weight-preset-row {
+  display: grid;
+  grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
+  gap: 14px;
+  align-items: end;
+}
+
+.weight-preset-row .field {
+  margin-bottom: 0;
+}
+
+.preset-desc {
+  align-self: center;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.weight-details {
+  margin-top: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.weight-details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 14px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.weight-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.weight-details > summary small {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+.weight-details > summary::after {
+  content: "▾";
+  color: var(--muted);
+  font-size: 12px;
+  transition: transform 0.15s;
+}
+
+.weight-details[open] > summary {
+  border-bottom: 1px solid var(--border);
+}
+
+.weight-details[open] > summary::after {
+  transform: rotate(180deg);
+}
+
+.weight-details-body {
+  padding: 14px 14px 16px;
+  background: var(--surface-2);
+}
+
 .feature-head {
   align-items: center;
 }
@@ -1943,6 +2039,25 @@ textarea.mono {
 
   .settings-pane-actions .btn {
     flex: 1;
+  }
+
+  .quick-test-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .weight-preset-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .feature-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .feature-head-actions {
+    width: 100%;
+    justify-content: space-between;
   }
 }
 

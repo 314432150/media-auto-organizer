@@ -172,10 +172,16 @@ def test_static_ui_and_unauthenticated_access(env):
     assert "预览并应用" in js.text
     assert "加分项" in js.text
     assert "当前仅支持" in js.text
+    assert "weight-preset" in js.text
+    assert "快捷测试" not in js.text
+    assert "quick-test-name" in js.text
+    assert "data-reset-group" in js.text
+    assert "dual-disabled-warning" in js.text
     assert ".settings-tabs" in css.text
     assert ".rule-group" in css.text
     assert ".preview-row" in css.text
     assert ".weight-control" in css.text
+    assert ".weight-details" in css.text
     assert ".feature-toggle" in css.text
     assert ".password-toggle" in css.text
     assert ".icon-eye-off" in css.text
@@ -674,7 +680,11 @@ def test_recognition_preview_and_advanced_rules_apply_reset(env):
 
     applied = client.post(
         "/api/settings/recognition/apply",
-        json={"settings": draft_settings, "advanced_rules": draft},
+        json={
+            "settings": draft_settings,
+            "advanced_rules": draft,
+            "preview_samples": ["戏梦巴黎.2003.mkv"],
+        },
     )
     assert applied.status_code == 200
     result = applied.json()
@@ -682,6 +692,15 @@ def test_recognition_preview_and_advanced_rules_apply_reset(env):
     assert result["advanced_rules"]["naming"]["cat3_chinese"] == "{title} [{year}]"
     assert env.database.get_setting("advanced_rules") is not None
     assert "PreviewTag" in env.database.get_setting("cat3_release_tags")
+    logs = [
+        log
+        for log in env.database.list_operation_logs()
+        if log["operation"] == "RECOGNITION_RULES_APPLY"
+    ]
+    assert logs
+    assert "样本 1 个" in logs[-1]["result"]
+    assert "变化 1 个" in logs[-1]["result"]
+    assert "戏梦巴黎.2003.mkv" in logs[-1]["result"]
 
     # 再次读取设置反映最新高级规则与基础列表
     refreshed = client.get("/api/settings").json()

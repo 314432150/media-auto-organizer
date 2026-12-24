@@ -395,6 +395,13 @@
         const range = target.closest('.weight-item')?.querySelector('input[data-weight-range]');
         if (range && target.value !== '') range.value = target.value;
       }
+      if (target.matches('input[data-weight-range]')) {
+        const kind = target.dataset.weightRange.split('.')[0];
+        syncWeightPresetFromInputs(kind);
+      } else if (target.matches('input[data-adv-path]') && target.dataset.advPath.includes('.weights.')) {
+        const kind = target.dataset.advPath.split('.')[0];
+        syncWeightPresetFromInputs(kind);
+      }
     });
   }
 
@@ -1057,6 +1064,142 @@
     ['title_sanitized_penalty', '标题清洗扣分', '标题因非法字符被清洗修改时扣分'],
   ];
 
+  let currentAdvancedDefaults = {};
+
+  const WEIGHT_PRESET_INFO = {
+    default: {
+      label: '默认（推荐）',
+      desc: '使用 rules.yaml 默认权重：平衡识别准确率与自动归档率，适合绝大多数情况。',
+    },
+    strict: {
+      label: '更严格（保守）',
+      desc: '加分项 ×0.8、扣分项 ×1.5（结果限制 0～1）：置信度整体降低，更多条目进入人工审核，降低误归档风险。',
+    },
+    loose: {
+      label: '更宽松（激进）',
+      desc: '加分项 ×1.2、扣分项 ×0.5（结果限制 0～1）：置信度整体提高，更多条目自动归档，但误归档风险更高。',
+    },
+    custom: {
+      label: '自定义权重',
+      desc: '当前权重与预设不一致；可展开下方详细权重手动微调，应用前请先用预览验证。',
+    },
+  };
+
+  function weightEntries(kind) {
+    return kind === 'jav'
+      ? [...JAV_WEIGHT_POSITIVE, ...JAV_WEIGHT_NEGATIVE]
+      : [...CAT3_WEIGHT_POSITIVE, ...CAT3_WEIGHT_NEGATIVE];
+  }
+
+  function computePresetWeights(kind, mode, defaults) {
+    const negativeKeys = new Set(
+      (kind === 'jav' ? JAV_WEIGHT_NEGATIVE : CAT3_WEIGHT_NEGATIVE).map(([key]) => key),
+    );
+    const result = {};
+    weightEntries(kind).forEach(([key]) => {
+      const base = Number(defaults && defaults[key] !== undefined ? defaults[key] : 0);
+      let value = base;
+      if (mode === 'strict') value = negativeKeys.has(key) ? base * 1.5 : base * 0.8;
+      else if (mode === 'loose') value = negativeKeys.has(key) ? base * 0.5 : base * 1.2;
+      result[key] = Math.round(Math.min(1, Math.max(0, value)) * 100) / 100;
+    });
+    return result;
+  }
+
+  function detectWeightPreset(kind, weights, defaults) {
+    for (const mode of ['default', 'strict', 'loose']) {
+      const preset = computePresetWeights(kind, mode, defaults);
+      const matched = Object.keys(preset).every(
+        (key) => Math.abs(Number(weights && weights[key] !== undefined ? weights[key] : NaN) - preset[key]) <= 0.005,
+      );
+      if (matched) return mode;
+    }
+    return 'custom';
+  }
+
+  function readWeightValues(kind) {
+    const result = {};
+    $$(`[data-adv-path^="${kind}.weights."]`).forEach((input) => {
+      const parts = input.dataset.advPath.split('.');
+      if (parts.length === 3 && input.dataset.advType === 'float') {
+        result[parts[2]] = Number(input.value);
+      }
+    });
+    return result;
+  }
+
+  function updateWeightOverrideStyles(kind, defaults) {
+    weightEntries(kind).forEach(([key]) => {
+      const number = $(`[data-adv-path="${kind}.weights.${key}"]`);
+      if (!number) return;
+      const item = number.closest('.weight-item');
+      if (!item) return;
+      const base = Number(defaults && defaults[key] !== undefined ? defaults[key] : 0);
+      item.classList.toggle('is-overridden', Math.abs(Number(number.value) - base) > 1e-9);
+    });
+  }
+
+  function updatePresetDesc(kind) {
+    const select = $(`[data-weight-preset="${kind}"]`);
+    const desc = $(`[data-preset-desc="${kind}"]`);
+    if (!select || !desc) return;
+    const info = WEIGHT_PRESET_INFO[select.value] || WEIGHT_PRESET_INFO.custom;
+    desc.textContent = info.desc;
+  }
+
+  function syncWeightPresetFromInputs(kind) {
+    const select = $(`[data-weight-preset="${kind}"]`);
+    if (!select) return;
+    const defaults = (currentAdvancedDefaults[kind] || {}).weights || {};
+    if (!Object.keys(defaults).length) return;
+    const weights = readWeightValues(kind);
+    select.value = detectWeightPreset(kind, weights, defaults);
+    updatePresetDesc(kind);
+    updateWeightOverrideStyles(kind, defaults);
+  }
+
+  function applyPresetWeights(kind, mode) {
+    const defaults = (currentAdvancedDefaults[kind] || {}).weights || {};
+    const weights = computePresetWeights(kind, mode, defaults);
+    Object.entries(weights).forEach(([key, value]) => {
+      const number = $(`[data-adv-path="${kind}.weights.${key}"]`);
+      const range = $(`[data-weight-range="${kind}.weights.${key}"]`);
+      if (number) number.value = value;
+      if (range) range.value = value;
+    });
+    const select = $(`[data-weight-preset="${kind}"]`);
+    if (select) select.value = mode;
+    updatePresetDesc(kind);
+    updateWeightOverrideStyles(kind, defaults);
+  }
+
+  function renderWeightPresetBox(kind, weights, defaults) {
+    const current = detectWeightPreset(kind, weights, defaults);
+    const options = ['default', 'strict', 'loose', 'custom']
+      .map(
+        (mode) =>
+          `<option value="${mode}" ${mode === current ? 'selected' : ''}>${WEIGHT_PRESET_INFO[mode].label}</option>`,
+      )
+      .join('');
+    const positive = kind === 'jav' ? JAV_WEIGHT_POSITIVE : CAT3_WEIGHT_POSITIVE;
+    const negative = kind === 'jav' ? JAV_WEIGHT_NEGATIVE : CAT3_WEIGHT_NEGATIVE;
+    return `<div class="weight-preset-box">
+      <div class="weight-preset-row">
+        <label class="field" for="weight-preset-${attr(kind)}">
+          <span>权重预设</span>
+          <select id="weight-preset-${attr(kind)}" data-weight-preset="${attr(kind)}">${options}</select>
+        </label>
+        <p class="preset-desc" data-preset-desc="${attr(kind)}">${escapeHtml(WEIGHT_PRESET_INFO[current].desc)}</p>
+      </div>
+      <details class="weight-details">
+        <summary>展开详细权重设置（高级微调） <small>默认隐藏；用于逐项调整证据权重</small></summary>
+        <div class="weight-details-body">
+          ${renderWeightSection(kind, weights, defaults, positive, negative)}
+        </div>
+      </details>
+    </div>`;
+  }
+
   function renderAdvText(label, path, value, options) {
     const opts = options || {};
     const help = opts.help ? `<small>${escapeHtml(opts.help)}</small>` : '';
@@ -1252,6 +1395,7 @@
       const field = (key, extraClass) => (configMap[key] ? renderConfigSetting(configMap[key], extraClass) : '');
       const advancedRules = data.advanced_rules || {};
       const advancedDefaults = data.advanced_defaults || {};
+      currentAdvancedDefaults = advancedDefaults;
       const activeTab = SETTINGS_TABS.some(([value]) => value === state.settingsTab)
         ? state.settingsTab
         : 'general';
@@ -1287,6 +1431,7 @@
               <h2>通用识别规则</h2>
               <p class="hint">自动归档阈值与两类媒体共用的文件过滤；与下方 JAV / CAT3 规则一起预览应用。</p>
             </div>
+            <button class="btn btn-outline btn-sm" type="button" data-reset-group="common">恢复本组默认</button>
           </div>
           <div class="form-grid two">
             ${field('auto_archive_threshold')}
@@ -1314,9 +1459,9 @@
         </div>
         <div class="weight-section-head">
           <h3 class="subhead">置信度权重</h3>
-          <p class="form-hint">JAV 置信度 = 基础分 + 分隔符加分 + 数字位数加分 + 后缀标记加分 − 短标签/域名扣分（结果限制在 0～1）。建议保持默认，只在与误判相关的证据上微调，并用「预览并应用」验证。</p>
+          <p class="form-hint">JAV 置信度 = 基础分 + 分隔符加分 + 数字位数加分 + 后缀标记加分 − 短标签/域名扣分（结果限制在 0～1）。默认使用预设权重即可；需要微调时再展开详细权重，并用「预览并应用」验证。</p>
         </div>
-        ${renderWeightSection('jav', jav.weights, javDefaults.weights, JAV_WEIGHT_POSITIVE, JAV_WEIGHT_NEGATIVE)}`;
+        ${renderWeightPresetBox('jav', jav.weights, javDefaults.weights)}`;
 
       const cat3BodyHtml = `
         <div class="feature-subhead">
@@ -1357,9 +1502,9 @@
 
         <div class="weight-section-head">
           <h3 class="subhead">置信度权重</h3>
-          <p class="form-hint">CAT3 置信度 = 命中证据加分 − 异常证据扣分（结果限制在 0～1）；达到「自动归档置信度阈值」且无未解决告警才会自动归档，否则进入人工审核。</p>
+          <p class="form-hint">CAT3 置信度 = 命中证据加分 − 异常证据扣分（结果限制在 0～1）；达到「自动归档置信度阈值」且无未解决告警才会自动归档，否则进入人工审核。默认使用预设权重即可；需要微调时再展开详细权重。</p>
         </div>
-        ${renderWeightSection('cat3', cat3.weights, cat3Defaults.weights, CAT3_WEIGHT_POSITIVE, CAT3_WEIGHT_NEGATIVE)}`;
+        ${renderWeightPresetBox('cat3', cat3.weights, cat3Defaults.weights)}`;
 
       const scanBodyHtml = `
         <div class="form-grid two">
@@ -1428,7 +1573,22 @@
           </section>
 
           <section class="settings-pane" data-settings-pane="recognition" ${activeTab === 'recognition' ? '' : 'hidden'}>
+            <div class="card panel settings-section quick-test-card">
+              <div class="section-head">
+                <div>
+                  <h2>快速测试文件名</h2>
+                  <p class="hint">输入一个文件名，立即查看当前草稿规则下的识别结果；仅本地草稿预览，不保存设置。</p>
+                </div>
+              </div>
+              <div class="quick-test-row">
+                <input id="quick-test-name" class="mono" type="text" spellcheck="false" autocomplete="off" placeholder="例如 [戏梦巴黎].The.Dreamers.2003.UNCUT.BluRay.720p.x264.AC3-CMCT.mkv">
+                <button id="quick-test-btn" class="btn btn-outline btn-sm" type="button">测试识别</button>
+              </div>
+              <div id="quick-test-result" class="quick-test-result" hidden></div>
+            </div>
+
             ${commonRecognitionHtml}
+            <div class="feature-off-note" id="dual-disabled-warning" hidden>JAV 识别与 CAT3 识别均已关闭：所有媒体条目都会进入人工审核，不会自动识别与归档。</div>
 
             <div class="card panel settings-section feature-card" data-feature-card="jav">
               <div class="section-head feature-head">
@@ -1436,7 +1596,10 @@
                   <h2>JAV 识别</h2>
                   <p class="hint">番号正则、附加标记、排除标签、域名后缀、排除号段与置信度权重。</p>
                 </div>
-                ${featureToggle('jav_enabled', '启用 JAV 识别')}
+                <div class="feature-head-actions">
+                  <button class="btn btn-outline btn-sm" type="button" data-reset-group="jav">恢复本组默认</button>
+                  ${featureToggle('jav_enabled', '启用 JAV 识别')}
+                </div>
               </div>
               <div class="feature-off-note" data-feature-off="jav" hidden>已关闭 JAV 识别：以下 JAV 规则将不参与识别，关闭期间文件名命中番号也不会被自动归类为 JAV。</div>
               <div class="feature-body" data-feature-body="jav">
@@ -1450,7 +1613,10 @@
                   <h2>CAT3 识别</h2>
                   <p class="hint">命名模板、标题与年份提取、发行语言标签与置信度权重。</p>
                 </div>
-                ${featureToggle('cat3_enabled', '启用 CAT3 识别')}
+                <div class="feature-head-actions">
+                  <button class="btn btn-outline btn-sm" type="button" data-reset-group="cat3">恢复本组默认</button>
+                  ${featureToggle('cat3_enabled', '启用 CAT3 识别')}
+                </div>
               </div>
               <div class="feature-off-note" data-feature-off="cat3" hidden>已关闭 CAT3 识别：以下 CAT3 规则与命名模板将不参与识别，关闭期间命中片名/年份也不会被自动归类为 CAT3。</div>
               <div class="feature-body" data-feature-body="cat3">
@@ -1464,6 +1630,7 @@
                   <h2>探测与伴随文件</h2>
                   <p class="hint">FFprobe 探测配置与字幕 / 图片 / NFO 等伴随文件扩展名。</p>
                 </div>
+                <button class="btn btn-outline btn-sm" type="button" data-reset-group="probe">恢复本组默认</button>
               </div>
               ${scanBodyHtml}
             </div>
@@ -1713,11 +1880,157 @@
           if (offNote) offNote.hidden = enabled;
           if (card) card.classList.toggle('is-disabled', !enabled);
         });
+        const javToggle = $('[data-feature-toggle="jav"]', container);
+        const cat3Toggle = $('[data-feature-toggle="cat3"]', container);
+        const warning = byId('dual-disabled-warning');
+        if (warning && javToggle && cat3Toggle) {
+          warning.hidden = javToggle.checked || cat3Toggle.checked;
+        }
       };
       $$('[data-feature-toggle]', container).forEach((input) => {
         input.addEventListener('change', syncFeatureVisibility);
       });
       syncFeatureVisibility();
+
+      const setRuntimeFieldValue = (key, value) => {
+        const input = $(`[data-config-key="${key}"]`, container);
+        if (!input) return;
+        const type = input.dataset.configType;
+        if (type === 'bool') input.checked = Boolean(value);
+        else if (type === 'list') input.value = (value || []).join('\n');
+        else input.value = value;
+      };
+      const defaultRuntime = (key) => (configMap[key] ? configMap[key].default : undefined);
+      const setAdvPathValue = (path, value, type) => {
+        const input = $(`[data-adv-path="${path}"]`, container);
+        if (!input) return;
+        if (type === 'list') input.value = (value || []).join('\n');
+        else if (type === 'ranges') input.value = (value || []).map((pair) => `${pair[0]}-${pair[1]}`).join('\n');
+        else input.value = value === undefined || value === null ? '' : value;
+      };
+
+      const resetGroupDraft = (group) => {
+        setRuntimeError('');
+        if (group === 'common') {
+          ['auto_archive_threshold', 'video_extensions', 'ignore_extensions'].forEach((key) => {
+            setRuntimeFieldValue(key, defaultRuntime(key));
+          });
+        } else if (group === 'jav') {
+          setRuntimeFieldValue('jav_enabled', defaultRuntime('jav_enabled'));
+          const def = defaults.jav || {};
+          setAdvPathValue('jav.pattern', def.pattern, 'text');
+          setAdvPathValue('jav.suffix_markers', def.suffix_markers, 'list');
+          setAdvPathValue('jav.exclude_labels', def.exclude_labels, 'list');
+          setAdvPathValue('jav.domain_suffixes', def.domain_suffixes, 'list');
+          setAdvPathValue('jav.reject_number_ranges', def.reject_number_ranges, 'ranges');
+          applyPresetWeights('jav', 'default');
+          syncFeatureVisibility();
+        } else if (group === 'cat3') {
+          setRuntimeFieldValue('cat3_enabled', defaultRuntime('cat3_enabled'));
+          setRuntimeFieldValue('cat3_release_tags', defaultRuntime('cat3_release_tags'));
+          const defNaming = defaults.naming || {};
+          setAdvPathValue('naming.cat3_chinese', defNaming.cat3_chinese, 'text');
+          setAdvPathValue('naming.cat3_english', defNaming.cat3_english, 'text');
+          const def = defaults.cat3 || {};
+          setAdvPathValue('cat3.year_min', def.year_min, 'int');
+          setAdvPathValue('cat3.year_max', def.year_max, 'int');
+          setAdvPathValue('cat3.tag_patterns', def.tag_patterns, 'list');
+          setAdvPathValue('cat3.ambiguous_tags', def.ambiguous_tags, 'list');
+          setAdvPathValue('cat3.bracket_tags', def.bracket_tags, 'list');
+          setAdvPathValue('cat3.series_keywords', def.series_keywords, 'list');
+          setAdvPathValue('cat3.series_separators', def.series_separators, 'list');
+          applyPresetWeights('cat3', 'default');
+          syncFeatureVisibility();
+        } else if (group === 'probe') {
+          setRuntimeFieldValue('ffprobe_timeout_seconds', defaultRuntime('ffprobe_timeout_seconds'));
+          const def = defaults.scan || {};
+          setAdvPathValue('scan.ffprobe_executable', def.ffprobe_executable, 'text');
+          setAdvPathValue('scan.subtitle_extensions', def.subtitle_extensions, 'list');
+          setAdvPathValue('scan.image_extensions', def.image_extensions, 'list');
+          setAdvPathValue('scan.nfo_extensions', def.nfo_extensions, 'list');
+        }
+        toast('已填入本组默认值，请点击「预览并应用」使其生效', 'success');
+      };
+      $$('[data-reset-group]', container).forEach((button) => {
+        button.addEventListener('click', () => resetGroupDraft(button.dataset.resetGroup));
+      });
+
+      $$('[data-weight-preset]', container).forEach((select) => {
+        select.addEventListener('change', () => {
+          const kind = select.dataset.weightPreset;
+          if (select.value === 'custom') {
+            updatePresetDesc(kind);
+            return;
+          }
+          applyPresetWeights(kind, select.value);
+        });
+      });
+      syncWeightPresetFromInputs('jav');
+      syncWeightPresetFromInputs('cat3');
+
+      const quickTestBtn = byId('quick-test-btn');
+      const quickTestInput = byId('quick-test-name');
+      const quickTestResult = byId('quick-test-result');
+      const runQuickTest = async () => {
+        const name = quickTestInput.value.trim();
+        if (!name) {
+          toast('请输入要测试的文件名', 'error');
+          return;
+        }
+        let draft;
+        try {
+          const recognitionPane = $('[data-settings-pane="recognition"]', container);
+          draft = {
+            settings: collectRuntimeSettings(recognitionPane),
+            advanced_rules: collectAdvancedRules(recognitionPane),
+          };
+        } catch (err) {
+          toast(err.message, 'error');
+          return;
+        }
+        quickTestBtn.disabled = true;
+        quickTestBtn.textContent = '测试中…';
+        quickTestResult.hidden = true;
+        try {
+          const preview = await api('/api/settings/recognition/preview', {
+            method: 'POST',
+            body: {
+              settings: draft.settings,
+              advanced_rules: draft.advanced_rules,
+              samples: [name],
+            },
+          });
+          const row = (preview.comparison || [])[0];
+          if (!row) throw new Error('没有返回预览结果');
+          quickTestResult.innerHTML = `<div class="preview-row ${row.changed ? 'is-changed' : ''}">
+            <div class="preview-row-head">
+              <span class="preview-name">${escapeHtml(row.name)}</span>
+              ${row.changed ? badge('与当前规则不同', 'warning') : badge('与当前规则一致', 'neutral')}
+            </div>
+            <div class="preview-side">
+              <span class="preview-tag">草稿规则识别结果</span>
+              ${previewResultHtml(row.after)}
+            </div>
+          </div>`;
+        } catch (err) {
+          if (err.status !== 401) {
+            quickTestResult.innerHTML = `<p class="form-error">${escapeHtml(err.message || '测试失败')}</p>`;
+          }
+        } finally {
+          quickTestResult.hidden = false;
+          quickTestBtn.disabled = false;
+          quickTestBtn.textContent = '测试识别';
+        }
+      };
+      if (quickTestBtn) {
+        quickTestBtn.addEventListener('click', runQuickTest);
+        quickTestInput.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            runQuickTest();
+          }
+        });
+      }
 
       const usernameForm = byId('username-form');
       if (usernameForm) {
@@ -1834,6 +2147,8 @@
   let pendingRecognitionDraft = null;
 
   function renderPreviewModal(preview, draft) {
+    const activeDraft = { ...draft, samples: preview.samples || draft.samples || [] };
+    pendingRecognitionDraft = activeDraft;
     const comparison = preview.comparison || [];
     const rows = comparison.length
       ? comparison
@@ -1906,17 +2221,17 @@
       const button = byId('preview-refresh-btn');
       button.disabled = true;
       button.textContent = '预览中…';
-      pendingRecognitionDraft = { ...draft, samples };
+      pendingRecognitionDraft = { ...activeDraft, samples };
       try {
         const updated = await api('/api/settings/recognition/preview', {
           method: 'POST',
           body: {
-            settings: draft.settings,
-            advanced_rules: draft.advanced_rules,
+            settings: activeDraft.settings,
+            advanced_rules: activeDraft.advanced_rules,
             samples,
           },
         });
-        renderPreviewModal(updated, { ...draft, samples });
+        renderPreviewModal(updated, { ...activeDraft, samples });
       } catch (err) {
         if (err.status !== 401) toast(err.message || '预览失败', 'error');
         button.disabled = false;
@@ -1930,7 +2245,11 @@
       try {
         await api('/api/settings/recognition/apply', {
           method: 'POST',
-          body: { settings: draft.settings, advanced_rules: draft.advanced_rules },
+          body: {
+            settings: activeDraft.settings,
+            advanced_rules: activeDraft.advanced_rules,
+            preview_samples: activeDraft.samples,
+          },
         });
         toast('识别规则已应用，后台将在下一周期生效', 'success');
         pendingRecognitionDraft = null;

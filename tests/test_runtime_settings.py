@@ -237,7 +237,11 @@ def test_advanced_rules_override_validation_effective_and_reset(env):
     for bad in [
         {"naming": {"cat3_chinese": "{title} 缺少年份"}},
         {"jav": {"pattern": "("}},
+        {"jav": {"pattern": "(a+)+"}},
+        {"jav": {"pattern": "a" * 1001}},
         {"jav": {"weights": {"base": 0.5}}},
+        {"cat3": {"tag_patterns": ["(a*)*"]}},
+        {"cat3": {"tag_patterns": ["b" * 1001]}},
         {"cat3": {"year_min": 2020, "year_max": 2000}},
         {"unknown": {}},
         {"jav": {"unknown_field": []}},

@@ -220,6 +220,7 @@ class RuntimeSettingsRequest(BaseModel):
 class RecognitionDraftRequest(BaseModel):
     settings: dict[str, Any] = Field(default_factory=dict)
     advanced_rules: Optional[dict[str, Any]] = None
+    preview_samples: Optional[list[str]] = None
 
 
 class RecognitionPreviewRequest(RecognitionDraftRequest):
@@ -571,7 +572,7 @@ def create_app(
             }
             if payload.advanced_rules is not None:
                 apply_advanced_rules(rules, payload.advanced_rules)
-            build_draft_config_rules(
+            draft_config, draft_rules = build_draft_config_rules(
                 database,
                 config,
                 rules,
@@ -581,10 +582,47 @@ def create_app(
         except RuntimeSettingError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+        current_config, current_rules = effective_config_rules(database, config, rules)
+        if payload.preview_samples:
+            log_samples = [
+                Path(sample.strip()).name or sample.strip()
+                for sample in payload.preview_samples
+                if isinstance(sample, str) and sample.strip()
+            ][:100]
+        else:
+            log_samples = []
+        if not log_samples:
+            log_samples = _default_preview_samples()
+        changed_parts: list[str] = []
+        for sample in log_samples:
+            before = _summarize_classification(
+                classify(sample, current_config, current_rules)
+            )
+            after = _summarize_classification(classify(sample, draft_config, draft_rules))
+            if before != after:
+                changed_parts.append(
+                    f"{sample}: {before['media_type']}/{before['suggested_name'] or '-'}"
+                    f"→{after['media_type']}/{after['suggested_name'] or '-'}"
+                    f" ({before['decision']}→{after['decision']})"
+                )
+        preview_summary = (
+            f"样本 {len(log_samples)} 个，变化 {len(changed_parts)} 个"
+        )
+        if changed_parts:
+            preview_summary += "；" + "；".join(changed_parts[:5])
+            if len(changed_parts) > 5:
+                preview_summary += f" 等 {len(changed_parts)} 项"
+
         if validated_settings:
             save_runtime_settings(database, validated_settings, now)
         if payload.advanced_rules is not None:
             save_advanced_rules(database, rules, payload.advanced_rules, now)
+        database.add_operation_log(
+            None,
+            "RECOGNITION_RULES_APPLY",
+            now,
+            result=preview_summary[:1500],
+        )
         wake_worker(request)
         _, effective_rules = effective_config_rules(database, config, rules)
         return {
