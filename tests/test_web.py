@@ -165,7 +165,8 @@ def test_static_ui_and_unauthenticated_access(env):
     assert "SETTINGS_TABS" in js.text
     assert "data-settings-tab" in js.text
     assert "识别与规则" in js.text
-    assert "recognitionSectionHtml" in js.text
+    assert "data-feature-body" in js.text
+    assert "feature-card" in js.text
     assert "data-feature-toggle" in js.text
     assert "syncFeatureVisibility" in js.text
     assert "预览并应用" in js.text

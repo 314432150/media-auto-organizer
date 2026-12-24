@@ -1372,8 +1372,109 @@
           ${renderAdvList('NFO 扩展名', 'scan.nfo_extensions', scanRules.nfo_extensions, { help: '媒体信息文件' })}
         </div>`;
 
-      const recognitionSectionHtml = `
-          ${recognitionSectionHtml}
+      container.innerHTML = `
+        <div class="settings-tabs" role="tablist" aria-label="设置分类">
+          ${SETTINGS_TABS.map(
+            ([value, label]) => `<button type="button" role="tab" class="settings-tab ${value === activeTab ? 'is-active' : ''}" data-settings-tab="${value}" aria-selected="${value === activeTab}">${escapeHtml(label)}</button>`,
+          ).join('')}
+        </div>
+        <div class="settings-panes">
+          <section class="settings-pane" data-settings-pane="general" ${activeTab === 'general' ? '' : 'hidden'}>
+            <div class="card panel settings-section">
+              <div class="section-head">
+                <div>
+                  <h2>运行模式</h2>
+                  <p class="hint">控制归档引擎是仅演练，还是真实移动/重命名媒体文件。</p>
+                </div>
+                ${modeBadge}
+              </div>
+              <div class="mode-banner">
+                ${dryRun
+                  ? '当前为 <strong>Dry Run 演练</strong>：只生成目标路径与 SHA-256 计划，不移动任何文件。'
+                  : '当前为 <strong>正式运行</strong>：新分类通过的条目（以及已有 DRY_RUN 条目）会真实归档移动。'}
+              </div>
+              <div class="settings-inline">
+                <p class="settings-desc">
+                  ${dryRun
+                    ? '切换后会立即唤醒后台扫描线程，已有 DRY_RUN 条目也会在安全检查通过后开始真实归档。建议切换前先备份 appdata 与数据库。'
+                    : '如需回到只演练不移动文件的状态，可随时切回 Dry Run；已归档的条目不会被回滚。'}
+                </p>
+                <div class="settings-actions" style="margin-top:0">
+                  <button id="toggle-mode-btn" class="${toggleClass}" type="button" ${toggleDisabled}>${escapeHtml(toggleLabel)}</button>
+                </div>
+              </div>
+              ${!writable ? `<p class="form-error">下载目录当前不可写（${escapeHtml(data.download_path)}），无法切换为正式运行。请确认 .env 的 DOWNLOADS_MODE=rw 且目录已挂载，再重建容器。</p>` : ''}
+            </div>
+
+            <div class="card panel settings-section">
+              <div class="section-head">
+                <div>
+                  <h2>扫描调度与过滤</h2>
+                  <p class="hint">控制后台轮询周期、文件稳定等待时间与隐藏项过滤，保存后下一周期立即生效；FFprobe 设置位于「识别与规则 → 探测与伴随文件」。</p>
+                </div>
+              </div>
+              <div class="form-grid three">
+                ${field('scan_interval_seconds')}
+                ${field('scan_stable_seconds')}
+                ${field('ignore_hidden')}
+              </div>
+            </div>
+
+            <p class="form-error runtime-error" role="alert" hidden></p>
+            <div class="settings-pane-actions">
+              <button class="btn btn-outline btn-sm" type="button" data-runtime-reset>恢复默认</button>
+              <button class="btn btn-primary btn-sm" type="button" data-runtime-save>保存参数</button>
+            </div>
+          </section>
+
+          <section class="settings-pane" data-settings-pane="recognition" ${activeTab === 'recognition' ? '' : 'hidden'}>
+            ${commonRecognitionHtml}
+
+            <div class="card panel settings-section feature-card" data-feature-card="jav">
+              <div class="section-head feature-head">
+                <div>
+                  <h2>JAV 识别</h2>
+                  <p class="hint">番号正则、附加标记、排除标签、域名后缀、排除号段与置信度权重。</p>
+                </div>
+                ${featureToggle('jav_enabled', '启用 JAV 识别')}
+              </div>
+              <div class="feature-off-note" data-feature-off="jav" hidden>已关闭 JAV 识别：以下 JAV 规则将不参与识别，关闭期间文件名命中番号也不会被自动归类为 JAV。</div>
+              <div class="feature-body" data-feature-body="jav">
+                ${javBodyHtml}
+              </div>
+            </div>
+
+            <div class="card panel settings-section feature-card" data-feature-card="cat3">
+              <div class="section-head feature-head">
+                <div>
+                  <h2>CAT3 识别</h2>
+                  <p class="hint">命名模板、标题与年份提取、发行语言标签与置信度权重。</p>
+                </div>
+                ${featureToggle('cat3_enabled', '启用 CAT3 识别')}
+              </div>
+              <div class="feature-off-note" data-feature-off="cat3" hidden>已关闭 CAT3 识别：以下 CAT3 规则与命名模板将不参与识别，关闭期间命中片名/年份也不会被自动归类为 CAT3。</div>
+              <div class="feature-body" data-feature-body="cat3">
+                ${cat3BodyHtml}
+              </div>
+            </div>
+
+            <div class="card panel settings-section">
+              <div class="section-head">
+                <div>
+                  <h2>探测与伴随文件</h2>
+                  <p class="hint">FFprobe 探测配置与字幕 / 图片 / NFO 等伴随文件扩展名。</p>
+                </div>
+              </div>
+              ${scanBodyHtml}
+            </div>
+
+            <p class="form-hint">识别规则（通用、JAV、CAT3、探测与伴随文件）会一起进入预览；确认前不会写入运行时设置。</p>
+            <p class="form-error runtime-error" role="alert" hidden></p>
+            <div class="settings-pane-actions">
+              <button class="btn btn-outline btn-sm" type="button" data-recognition-reset-all>恢复全部默认</button>
+              <button class="btn btn-primary btn-sm" type="button" data-recognition-preview>预览并应用</button>
+            </div>
+          </section>
 
           <section class="settings-pane" data-settings-pane="account" ${activeTab === 'account' ? '' : 'hidden'}>
             <div class="settings-columns two">
@@ -1508,7 +1609,6 @@
 
       const runtimeSaveButtons = $$('[data-runtime-save]', container);
       const runtimeResetButtons = $$('[data-runtime-reset]', container);
-      const advancedResetButtons = $$('[data-advanced-reset]', container);
       const resetAllButtons = $$('[data-recognition-reset-all]', container);
       const previewButtons = $$('[data-recognition-preview]', container);
       const runtimeErrorNodes = $$('.runtime-error', container);
@@ -1524,7 +1624,6 @@
           button.textContent = busy ? '保存中…' : '保存参数';
         });
         runtimeResetButtons.forEach((button) => { button.disabled = busy; });
-        advancedResetButtons.forEach((button) => { button.disabled = busy; });
         resetAllButtons.forEach((button) => { button.disabled = busy; });
         previewButtons.forEach((button) => { button.disabled = busy; });
       };
@@ -1542,7 +1641,7 @@
           setRuntimeBusy(true);
           try {
             await api('/api/settings/runtime', { method: 'POST', body: { settings: values } });
-            toast('扫描与探测参数已保存，后台将在下一周期生效', 'success');
+            toast('扫描参数已保存，后台将在下一周期生效', 'success');
             await refreshOverviewQuiet();
             await loadSettings();
           } catch (err) {
@@ -1554,7 +1653,7 @@
 
       runtimeResetButtons.forEach((button) => {
         button.addEventListener('click', async () => {
-          if (!window.confirm('确认恢复所有扫描、分类与基础识别参数为配置文件默认值？（不影响高级规则与账号）')) return;
+          if (!window.confirm('确认恢复所有扫描与基础识别参数为默认值？（不影响高级规则与账号）')) return;
           setRuntimeBusy(true);
           try {
             await api('/api/settings/runtime/reset', { method: 'POST' });
@@ -1567,13 +1666,15 @@
         });
       });
 
-      advancedResetButtons.forEach((button) => {
+      resetAllButtons.forEach((button) => {
         button.addEventListener('click', async () => {
-          if (!window.confirm('确认恢复所有高级规则为 rules.yaml 默认值？')) return;
+          if (!window.confirm('确认恢复所有识别与规则设置为默认值？（包含通用规则、JAV/CAT3 规则与探测伴随文件；不影响运行模式和账号）')) return;
           setRuntimeBusy(true);
           try {
+            await api('/api/settings/runtime/reset', { method: 'POST' });
             await api('/api/settings/advanced/reset', { method: 'POST' });
-            toast('已恢复高级规则默认值', 'success');
+            toast('已恢复全部识别与规则默认设置', 'success');
+            await refreshOverviewQuiet();
             await loadSettings();
           } catch (err) {
             if (err.status !== 401) toast(err.message || '恢复失败', 'error');
@@ -1598,23 +1699,6 @@
             return;
           }
           openRecognitionPreview(draft);
-        });
-      });
-
-      resetAllButtons.forEach((button) => {
-        button.addEventListener('click', async () => {
-          if (!window.confirm('确认恢复所有识别与规则设置为默认值？（包含通用规则、JAV/CAT3 规则与探测伴随文件；不影响运行模式和账号）')) return;
-          setRuntimeBusy(true);
-          try {
-            await api('/api/settings/runtime/reset', { method: 'POST' });
-            await api('/api/settings/advanced/reset', { method: 'POST' });
-            toast('已恢复全部识别与规则默认设置', 'success');
-            await refreshOverviewQuiet();
-            await loadSettings();
-          } catch (err) {
-            if (err.status !== 401) toast(err.message || '恢复失败', 'error');
-            setRuntimeBusy(false);
-          }
         });
       });
 
