@@ -1,0 +1,412 @@
+"""SQLite 数据访问层：状态转换、分析结果、审核任务与操作日志。"""
+
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterator, Optional, Sequence
+
+from ..models import Cat3Recognition, ClassificationResult, JavRecognition
+from .schema import (
+    ACTIVE_STATUSES,
+    ItemStatus,
+    SCHEMA_SQL,
+    validate_transition,
+)
+
+
+@dataclass(frozen=True)
+class AnalysisFileRecord:
+    source_path: str
+    file_size: int
+    file_type: str
+    is_primary: bool
+
+
+@dataclass(frozen=True)
+class ReviewTaskInput:
+    reason: str
+    suggested_type: Optional[str] = None
+    suggested_title: Optional[str] = None
+    suggested_target: Optional[str] = None
+
+
+class Database:
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(str(self.path))
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def init_schema(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as conn:
+            conn.executescript(SCHEMA_SQL)
+
+    # ------------------------------------------------------------ 日志
+
+    @staticmethod
+    def _log(
+        conn: sqlite3.Connection,
+        item_id: Optional[int],
+        operation: str,
+        now_iso: str,
+        *,
+        source_path: Optional[str] = None,
+        target_path: Optional[str] = None,
+        result: Optional[str] = None,
+        error_message: Optional[str] = None,
+    ) -> None:
+        conn.execute(
+            """
+            INSERT INTO operation_logs
+                (media_item_id, operation, source_path, target_path, result, error_message, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (item_id, operation, source_path, target_path, result, error_message, now_iso),
+        )
+
+    # ------------------------------------------------------------ 查询
+
+    def get_item(self, item_id: int) -> Optional[dict]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM media_items WHERE id = ?", (item_id,)).fetchone()
+            return dict(row) if row is not None else None
+
+    def get_item_by_source_path(self, source_path: str) -> Optional[dict]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM media_items WHERE source_path = ?", (source_path,)
+            ).fetchone()
+            return dict(row) if row is not None else None
+
+    def list_items_by_statuses(self, statuses: Sequence[ItemStatus]) -> list[dict]:
+        values = [status.value for status in statuses]
+        if not values:
+            return []
+        placeholders = ",".join("?" for _ in values)
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM media_items WHERE status IN ({placeholders}) ORDER BY id",
+                values,
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def list_media_files(self, item_id: int) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM media_files WHERE media_item_id = ? ORDER BY id", (item_id,)
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def list_review_tasks(
+        self, item_id: Optional[int] = None, status: Optional[str] = None
+    ) -> list[dict]:
+        query = "SELECT * FROM review_tasks"
+        clauses: list[str] = []
+        params: list[object] = []
+        if item_id is not None:
+            clauses.append("media_item_id = ?")
+            params.append(item_id)
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY id"
+        with self._connect() as conn:
+            rows = conn.execute(query, params).fetchall()
+            return [dict(row) for row in rows]
+
+    def list_operation_logs(self, item_id: Optional[int] = None) -> list[dict]:
+        with self._connect() as conn:
+            if item_id is None:
+                rows = conn.execute("SELECT * FROM operation_logs ORDER BY id").fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM operation_logs WHERE media_item_id = ? ORDER BY id",
+                    (item_id,),
+                ).fetchall()
+            return [dict(row) for row in rows]
+
+    # ------------------------------------------------------------ 状态流转
+
+    def create_item(self, source_path: str, signature: str, now_iso: str) -> int:
+        """新发现条目：DISCOVERED -> STABILIZING。"""
+
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO media_items
+                    (source_path, source_signature, status, created_at, updated_at, signature_since)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    source_path,
+                    signature,
+                    ItemStatus.DISCOVERED.value,
+                    now_iso,
+                    now_iso,
+                    now_iso,
+                ),
+            )
+            item_id = int(cursor.lastrowid)
+            self._log(
+                conn,
+                item_id,
+                "DISCOVERED",
+                now_iso,
+                source_path=source_path,
+                result=ItemStatus.DISCOVERED.value,
+            )
+            conn.execute(
+                "UPDATE media_items SET status = ?, updated_at = ? WHERE id = ?",
+                (ItemStatus.STABILIZING.value, now_iso, item_id),
+            )
+            self._log(
+                conn,
+                item_id,
+                "STATE_TRANSITION",
+                now_iso,
+                source_path=source_path,
+                result="DISCOVERED->STABILIZING",
+            )
+            return item_id
+
+    def transition_status(
+        self,
+        item_id: int,
+        new_status: ItemStatus | str,
+        now_iso: str,
+        *,
+        operation: str = "STATE_TRANSITION",
+        result: Optional[str] = None,
+        error_message: Optional[str] = None,
+    ) -> bool:
+        """受状态机校验的状态变化；相同状态为幂等无操作。"""
+
+        target = ItemStatus(new_status) if not isinstance(new_status, ItemStatus) else new_status
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM media_items WHERE id = ?", (item_id,)).fetchone()
+            if row is None:
+                raise KeyError(f"media_item 不存在: {item_id}")
+            current = ItemStatus(row["status"])
+            if current == target:
+                return False
+            validate_transition(current, target)
+            conn.execute(
+                "UPDATE media_items SET status = ?, updated_at = ?, error_message = ? WHERE id = ?",
+                (target.value, now_iso, error_message, item_id),
+            )
+            self._log(
+                conn,
+                item_id,
+                operation,
+                now_iso,
+                source_path=row["source_path"],
+                result=result if result is not None else f"{current.value}->{target.value}",
+                error_message=error_message,
+            )
+            return True
+
+    def update_signature_and_reset(
+        self, item_id: int, signature: str, now_iso: str
+    ) -> None:
+        """源内容签名变化：清空旧分析结果，回到 STABILIZING 重新等待稳定。"""
+
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM media_items WHERE id = ?", (item_id,)).fetchone()
+            if row is None:
+                raise KeyError(f"media_item 不存在: {item_id}")
+            current = ItemStatus(row["status"])
+            if current in (ItemStatus.ARCHIVING, ItemStatus.ARCHIVED):
+                raise ValueError(f"已归档/归档中的条目不能自动重置: {row['source_path']}")
+            conn.execute(
+                """
+                UPDATE media_items SET
+                    source_signature = ?, signature_since = ?, status = ?,
+                    updated_at = ?, error_message = NULL,
+                    media_type = NULL, original_name = NULL, cleaned_title = NULL,
+                    chinese_title = NULL, english_title = NULL, year = NULL,
+                    media_code = NULL, confidence = NULL, target_path = NULL
+                WHERE id = ?
+                """,
+                (signature, now_iso, ItemStatus.STABILIZING.value, now_iso, item_id),
+            )
+            conn.execute("DELETE FROM media_files WHERE media_item_id = ?", (item_id,))
+            conn.execute(
+                """
+                UPDATE review_tasks
+                SET status = 'SUPERSEDED', resolved_at = ?
+                WHERE media_item_id = ? AND status = 'PENDING'
+                """,
+                (now_iso, item_id),
+            )
+            self._log(
+                conn,
+                item_id,
+                "SIGNATURE_CHANGED",
+                now_iso,
+                source_path=row["source_path"],
+                result=f"{current.value}->STABILIZING",
+            )
+
+    def recover_incomplete(self, now_iso: str) -> int:
+        """恢复中断的分析：ANALYZING -> READY，可被重新分析（幂等）。"""
+
+        recovered = 0
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, source_path FROM media_items WHERE status = ?",
+                (ItemStatus.ANALYZING.value,),
+            ).fetchall()
+            for row in rows:
+                conn.execute(
+                    "UPDATE media_items SET status = ?, updated_at = ? WHERE id = ?",
+                    (ItemStatus.READY.value, now_iso, row["id"]),
+                )
+                self._log(
+                    conn,
+                    int(row["id"]),
+                    "RECOVERY",
+                    now_iso,
+                    source_path=row["source_path"],
+                    result="ANALYZING->READY",
+                )
+                recovered += 1
+        return recovered
+
+    def list_active_source_paths(self) -> list[str]:
+        rows = self.list_items_by_statuses(list(ACTIVE_STATUSES))
+        return [row["source_path"] for row in rows]
+
+    # ------------------------------------------------------------ 分析结果
+
+    def record_analysis(
+        self,
+        item_id: int,
+        new_status: ItemStatus | str,
+        now_iso: str,
+        *,
+        classification: Optional[ClassificationResult] = None,
+        original_name: Optional[str] = None,
+        files: Sequence[AnalysisFileRecord] = (),
+        review_task: Optional[ReviewTaskInput] = None,
+    ) -> None:
+        """保存 ANALYZING 的结果（CLASSIFIED / REVIEW_REQUIRED），幂等覆盖旧结果。"""
+
+        target = ItemStatus(new_status) if not isinstance(new_status, ItemStatus) else new_status
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM media_items WHERE id = ?", (item_id,)).fetchone()
+            if row is None:
+                raise KeyError(f"media_item 不存在: {item_id}")
+            current = ItemStatus(row["status"])
+            validate_transition(current, target)
+
+            media_type = None
+            result_name = original_name
+            cleaned_title = None
+            chinese_title = None
+            english_title = None
+            year = None
+            media_code = None
+            confidence = None
+            if classification is not None:
+                media_type = classification.media_type.value
+                result_name = classification.original_name
+                cleaned_title = classification.suggested_name
+                confidence = classification.confidence
+                if isinstance(classification.result, Cat3Recognition):
+                    chinese_title = classification.result.chinese_title
+                    english_title = classification.result.english_title
+                    year = classification.result.year
+                elif isinstance(classification.result, JavRecognition):
+                    media_code = classification.result.media_code
+
+            conn.execute(
+                """
+                UPDATE media_items SET
+                    media_type = ?, original_name = ?, cleaned_title = ?,
+                    chinese_title = ?, english_title = ?, year = ?, media_code = ?,
+                    confidence = ?, status = ?, error_message = NULL, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    media_type,
+                    result_name,
+                    cleaned_title,
+                    chinese_title,
+                    english_title,
+                    year,
+                    media_code,
+                    confidence,
+                    target.value,
+                    now_iso,
+                    item_id,
+                ),
+            )
+
+            conn.execute("DELETE FROM media_files WHERE media_item_id = ?", (item_id,))
+            for record in files:
+                conn.execute(
+                    """
+                    INSERT INTO media_files
+                        (media_item_id, source_path, target_path, file_size, sha256, file_type, is_primary)
+                    VALUES (?, ?, NULL, ?, NULL, ?, ?)
+                    """,
+                    (
+                        item_id,
+                        record.source_path,
+                        record.file_size,
+                        record.file_type,
+                        1 if record.is_primary else 0,
+                    ),
+                )
+
+            conn.execute(
+                """
+                UPDATE review_tasks
+                SET status = 'SUPERSEDED', resolved_at = ?
+                WHERE media_item_id = ? AND status = 'PENDING'
+                """,
+                (now_iso, item_id),
+            )
+            if review_task is not None:
+                conn.execute(
+                    """
+                    INSERT INTO review_tasks
+                        (media_item_id, reason, suggested_type, suggested_title, suggested_target,
+                         status, created_at, resolved_at)
+                    VALUES (?, ?, ?, ?, ?, 'PENDING', ?, NULL)
+                    """,
+                    (
+                        item_id,
+                        review_task.reason,
+                        review_task.suggested_type,
+                        review_task.suggested_title,
+                        review_task.suggested_target,
+                        now_iso,
+                    ),
+                )
+
+            self._log(
+                conn,
+                item_id,
+                "ANALYSIS_RESULT",
+                now_iso,
+                source_path=row["source_path"],
+                result=target.value,
+            )

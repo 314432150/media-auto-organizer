@@ -104,11 +104,23 @@ class Cat3Rules:
 
 
 @dataclass(frozen=True)
+class ScanRules:
+    ignore_hidden: bool
+    ignore_extensions: tuple[str, ...]
+    ffprobe_executable: str
+    ffprobe_timeout_seconds: int
+    subtitle_extensions: frozenset[str]
+    image_extensions: frozenset[str]
+    nfo_extensions: frozenset[str]
+
+
+@dataclass(frozen=True)
 class Rules:
     naming: NamingTemplates
     video_extensions: frozenset[str]
     jav: JavRules
     cat3: Cat3Rules
+    scan: ScanRules
 
 
 # ---------------------------------------------------------------- 基础校验助手
@@ -487,9 +499,58 @@ def _parse_cat3_rules(data: Mapping[str, Any]) -> Cat3Rules:
     )
 
 
+def _parse_extension_set(
+    mapping: Mapping[str, Any], key: str, where: str
+) -> frozenset[str]:
+    return frozenset(
+        item.lower().lstrip(".")
+        for item in _req_str_list(mapping, key, where, allow_empty=True)
+    )
+
+
+def _parse_scan_rules(data: Mapping[str, Any]) -> ScanRules:
+    mapping = _expect_mapping(data, "rules.scan")
+    _check_keys(
+        mapping,
+        (
+            "ignore_hidden",
+            "ignore_extensions",
+            "ffprobe_executable",
+            "ffprobe_timeout_seconds",
+            "subtitle_extensions",
+            "image_extensions",
+            "nfo_extensions",
+        ),
+        "rules.scan",
+    )
+
+    ignore_extensions: list[str] = []
+    for index, item in enumerate(
+        _req_str_list(mapping, "ignore_extensions", "rules.scan", allow_empty=True)
+    ):
+        normalized = item.lower()
+        if not normalized.startswith(".") or len(normalized) < 2:
+            raise ConfigError(
+                f"rules.scan.ignore_extensions[{index}] 必须是以 '.' 开头的后缀，实际为 {item!r}"
+            )
+        ignore_extensions.append(normalized)
+
+    return ScanRules(
+        ignore_hidden=_req_bool(mapping, "ignore_hidden", "rules.scan"),
+        ignore_extensions=tuple(ignore_extensions),
+        ffprobe_executable=_req_str(mapping, "ffprobe_executable", "rules.scan"),
+        ffprobe_timeout_seconds=_req_int(
+            mapping, "ffprobe_timeout_seconds", "rules.scan", min_value=1
+        ),
+        subtitle_extensions=_parse_extension_set(mapping, "subtitle_extensions", "rules.scan"),
+        image_extensions=_parse_extension_set(mapping, "image_extensions", "rules.scan"),
+        nfo_extensions=_parse_extension_set(mapping, "nfo_extensions", "rules.scan"),
+    )
+
+
 def load_rules(path: Path) -> Rules:
     data = _load_yaml_mapping(path, "rules")
-    _check_keys(data, ("naming", "video_extensions", "jav", "cat3"), "rules")
+    _check_keys(data, ("naming", "video_extensions", "jav", "cat3", "scan"), "rules")
 
     naming = _parse_naming(data["naming"])
     extensions = frozenset(
@@ -498,12 +559,14 @@ def load_rules(path: Path) -> Rules:
     )
     jav_rules = _parse_jav_rules(data["jav"])
     cat3_rules = _parse_cat3_rules(data["cat3"])
+    scan_rules = _parse_scan_rules(data["scan"])
 
     return Rules(
         naming=naming,
         video_extensions=extensions,
         jav=jav_rules,
         cat3=cat3_rules,
+        scan=scan_rules,
     )
 
 

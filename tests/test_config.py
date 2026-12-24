@@ -163,3 +163,42 @@ def test_year_range_order_raises(tmp_path, rules_path):
     _write_yaml(broken, data)
     with pytest.raises(ConfigError, match="year_min"):
         load_rules(broken)
+
+
+def test_scan_rules_loaded(rules_path):
+    rules = load_rules(rules_path)
+    assert rules.scan.ignore_hidden is True
+    assert ".part" in rules.scan.ignore_extensions
+    assert ".!qb" in rules.scan.ignore_extensions
+    assert rules.scan.ffprobe_executable == "ffprobe"
+    assert rules.scan.ffprobe_timeout_seconds == 30
+    assert "srt" in rules.scan.subtitle_extensions
+    assert "jpg" in rules.scan.image_extensions
+    assert "nfo" in rules.scan.nfo_extensions
+
+
+def test_missing_scan_section_raises(tmp_path, rules_path):
+    data = copy.deepcopy(_load_yaml(rules_path))
+    del data["scan"]
+    broken = tmp_path / "rules.yaml"
+    _write_yaml(broken, data)
+    with pytest.raises(ConfigError, match="scan"):
+        load_rules(broken)
+
+
+def test_ignore_extension_without_dot_raises(tmp_path, rules_path):
+    data = copy.deepcopy(_load_yaml(rules_path))
+    data["scan"]["ignore_extensions"].append("part")
+    broken = tmp_path / "rules.yaml"
+    _write_yaml(broken, data)
+    with pytest.raises(ConfigError, match="ignore_extensions"):
+        load_rules(broken)
+
+
+def test_ffprobe_timeout_must_be_positive(tmp_path, rules_path):
+    data = copy.deepcopy(_load_yaml(rules_path))
+    data["scan"]["ffprobe_timeout_seconds"] = 0
+    broken = tmp_path / "rules.yaml"
+    _write_yaml(broken, data)
+    with pytest.raises(ConfigError):
+        load_rules(broken)

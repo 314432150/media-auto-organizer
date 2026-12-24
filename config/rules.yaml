@@ -21,6 +21,35 @@ video_extensions:
   - mpg
   - mpeg
 
+scan:
+  # 扫描阶段忽略隐藏文件/目录与下载中的临时文件
+  ignore_hidden: true
+  ignore_extensions:
+    - .part
+    - .!qB
+    - .crdownload
+    - .tmp
+    - .torrent
+    - .aria2
+  ffprobe_executable: ffprobe
+  ffprobe_timeout_seconds: 30
+  subtitle_extensions:
+    - srt
+    - ass
+    - ssa
+    - vtt
+    - sub
+    - idx
+  image_extensions:
+    - jpg
+    - jpeg
+    - png
+    - webp
+    - gif
+    - bmp
+  nfo_extensions:
+    - nfo
+
 jav:
   # 命名分组 label / sep / number 必须存在；marker 为可选附加标记（如 UC / CH / C）
   # 编译时固定使用 re.IGNORECASE
