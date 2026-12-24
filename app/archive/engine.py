@@ -108,12 +108,17 @@ class ArchiveEngine:
         return summary
 
     def archive_item(
-        self, item_id: int, *, allow_existing_target_dir: bool = False
+        self,
+        item_id: int,
+        *,
+        allow_existing_target_dir: bool = False,
+        overwrite_existing_target_files: bool = False,
     ) -> ArchiveSummary:
         """只处理指定条目的归档/Dry Run（用于人工审核通过后的安全归档）。
 
-        allow_existing_target_dir=True 仅用于人工审核通过：允许复用已存在的
-        目标目录（保留其中文件），但目标文件本身仍严禁覆盖。
+        allow_existing_target_dir=True / overwrite_existing_target_files=True
+        仅用于人工审核明确通过：允许复用已存在目标目录，并覆盖同名目标文件；
+        自动归档阶段绝不会启用覆盖。
         """
 
         now_iso = _to_iso(float(self._clock()))
@@ -134,6 +139,7 @@ class ArchiveEngine:
             now_iso,
             summary,
             allow_existing_target_dir=allow_existing_target_dir,
+            overwrite_existing_target_files=overwrite_existing_target_files,
         )
         return summary
 
@@ -146,6 +152,7 @@ class ArchiveEngine:
         summary: ArchiveSummary,
         *,
         allow_existing_target_dir: bool = False,
+        overwrite_existing_target_files: bool = False,
     ) -> None:
         db = self._db
         item_id = int(item["id"])
@@ -192,6 +199,8 @@ class ArchiveEngine:
         for plan in plans:
             for planned_file in plan.files:
                 if Path(planned_file.target_path).exists():
+                    if overwrite_existing_target_files:
+                        continue
                     self._review(
                         item,
                         now_iso,
@@ -317,11 +326,14 @@ class ArchiveEngine:
 
         for plan in plans:
             for planned_file in plan.files:
+                target_path = Path(planned_file.target_path)
+                target_existed = target_path.exists()
                 try:
                     safe_move_file(
                         Path(planned_file.source_path),
-                        Path(planned_file.target_path),
+                        target_path,
                         verify_sha256=self._config.archive.verify_sha256,
+                        overwrite=overwrite_existing_target_files,
                     )
                 except (MoveError, OSError) as exc:
                     db.add_operation_log(
@@ -343,6 +355,15 @@ class ArchiveEngine:
                         )
                     )
                     return
+                if target_existed and overwrite_existing_target_files:
+                    db.add_operation_log(
+                        item_id,
+                        "TARGET_OVERWRITE",
+                        now_iso,
+                        source_path=planned_file.source_path,
+                        target_path=planned_file.target_path,
+                        result="APPROVED_REVIEW_OVERWRITE",
+                    )
                 db.add_operation_log(
                     item_id,
                     "MOVE_FILE",

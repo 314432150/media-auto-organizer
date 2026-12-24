@@ -122,6 +122,44 @@ def test_same_device_exdev_falls_back_to_copy_verify_delete(tmp_path, monkeypatc
     assert not list(target.parent.glob(".tmp-archive-*"))
 
 
+def test_overwrite_same_device_replaces_existing_target(tmp_path):
+    source = tmp_path / "src" / "movie.mp4"
+    source.parent.mkdir()
+    source.write_bytes(b"new-video")
+    target = tmp_path / "dst" / "movie.mp4"
+    target.parent.mkdir()
+    target.write_bytes(b"old-video")
+
+    safe_move_file(source, target, overwrite=True)
+
+    assert not source.exists()
+    assert target.read_bytes() == b"new-video"
+
+
+def test_overwrite_cross_device_verify_failure_keeps_old_target(tmp_path, monkeypatch):
+    monkeypatch.setattr(mover, "_same_device", lambda source, target: False)
+
+    def fake_sha256(path):
+        if path.name == "movie.mp4" and "src" in path.parts:
+            return "source-hash"
+        return "different-hash"
+
+    monkeypatch.setattr(mover, "sha256_file", fake_sha256)
+    source = tmp_path / "src" / "movie.mp4"
+    source.parent.mkdir()
+    source.write_bytes(b"new")
+    target = tmp_path / "dst" / "movie.mp4"
+    target.parent.mkdir()
+    target.write_bytes(b"old")
+
+    with pytest.raises(MoveError, match="SHA-256"):
+        safe_move_file(source, target, overwrite=True)
+
+    assert source.exists()
+    assert target.read_bytes() == b"old"
+    assert not list(target.parent.glob(".tmp-archive-*"))
+
+
 def test_missing_source_raises(tmp_path):
     with pytest.raises(MoveError):
         safe_move_file(tmp_path / "missing.mp4", tmp_path / "dst" / "missing.mp4")

@@ -263,7 +263,11 @@ def approve_review_task(
     database.resolve_review_task(task_id, "APPROVED", now_iso)
 
     engine = ArchiveEngine(config, rules, database, clock=clock or _default_clock)
-    return engine.archive_item(item_id, allow_existing_target_dir=True)
+    return engine.archive_item(
+        item_id,
+        allow_existing_target_dir=True,
+        overwrite_existing_target_files=True,
+    )
 
 
 def _default_clock() -> float:

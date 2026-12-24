@@ -360,7 +360,7 @@ def test_approve_reuses_existing_target_directory_without_overwriting(env, clock
     assert not env.database.list_review_tasks(item["id"], status="PENDING")
 
 
-def test_approve_still_refuses_existing_target_file(env, clock, capsys):
+def test_approve_overwrites_existing_target_file(env, clock, capsys):
     item, task, video = _prepare_review_item(env, clock)
     assert (
         cli.main(
@@ -372,6 +372,7 @@ def test_approve_still_refuses_existing_target_file(env, clock, capsys):
     existing_folder = env.cat3 / "愛神 (2006)"
     existing_folder.mkdir()
     existing_target = _write(existing_folder / "愛神 (2006).mp4", b"old-target")
+    keep_note = _write(existing_folder / "keep.txt", b"keep")
 
     config_file = _config_file(env, dry_run=False)
     assert (
@@ -390,13 +391,15 @@ def test_approve_still_refuses_existing_target_file(env, clock, capsys):
         == 0
     )
     payload = json.loads(capsys.readouterr().out)
-    assert payload["item_status"] == ItemStatus.REVIEW_REQUIRED.value
-    assert payload["summary"]["review_required"] == 1
-    assert video.exists()
-    assert existing_target.read_bytes() == b"old-target"
-    pending = env.database.list_review_tasks(item["id"], status="PENDING")
-    assert len(pending) == 1
-    assert "目标文件已存在" in pending[0]["reason"]
+    assert payload["item_status"] == ItemStatus.ARCHIVED.value
+    assert payload["summary"]["archived"] == 1
+    assert not video.exists()
+    assert existing_target.read_bytes() == b"video-data"
+    assert keep_note.read_bytes() == b"keep"
+    assert env.database.get_review_task(task["id"])["status"] == "APPROVED"
+    assert not env.database.list_review_tasks(item["id"], status="PENDING")
+    ops = [log["operation"] for log in env.database.list_operation_logs(item["id"])]
+    assert "TARGET_OVERWRITE" in ops
 
 
 def test_edit_invalid_year_and_clear_year_errors(env, clock, capsys):

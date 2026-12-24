@@ -254,5 +254,5 @@ docker compose logs -f --tail=100
 | 扫描不到文件 | 检查 `.env` 的 `DOWNLOADS_DIR` 与 `DOWNLOADS_MODE`；确认下载文件已稳定超过 `scan.stable_seconds`（默认 300s）且扩展名在 `rules.yaml` 的 `video_extensions` 中 |
 | 视频被 FFprobe 判定失败 | 确认下载完整（非临时文件）；临时文件后缀见 `rules.yaml` 的 `scan.ignore_extensions` |
 | 条目停在 `ARCHIVING` | 查看 `logs/organizer.log` 的 `MOVE_ERROR` / `RECOVERY_*`；检查目标目录权限与磁盘空间；修复后下一周期自动恢复 |
-| 目标目录已存在 / 同名冲突 | 自动阶段进入 `REVIEW_REQUIRED` 并生成审核任务；`review approve` 人工确认后允许复用已有目标目录并保留其中文件，但目标文件路径已存在仍拒绝覆盖；也可按需 `review reject` |
+| 目标目录已存在 / 同名冲突 | 自动阶段进入 `REVIEW_REQUIRED` 并生成审核任务；自动阶段不覆盖；`review approve` 人工确认后允许复用已有目标目录并覆盖同名目标文件（目录内其他文件保留，记录 `TARGET_OVERWRITE` 日志）；也可按需 `review reject` |
 | 权限不足 | 调整 `.env` 的 `PUID/PGID` 与宿主机 `appdata/media-organizer`、媒体目录权限一致，通常为 `1000:1001` |
