@@ -1580,12 +1580,11 @@
               <div class="section-head">
                 <div>
                   <h2>快速测试文件名</h2>
-                  <p class="hint">输入后约 0.4 秒自动在线测试（配置 TMDB 时会联网匹配并显示查询状态）；点击「快速离线测试」可跳过 TMDB 立即识别，按 Enter 立即在线测试。仅本地草稿预览，不保存设置。</p>
+                  <p class="hint">输入后约 0.4 秒自动在线测试（配置 TMDB 时会联网匹配并显示查询状态）；也可点击在线测试按钮或按 Enter 立即测试。仅本地草稿预览，不保存设置。</p>
                 </div>
               </div>
               <div class="quick-test-row">
                 <input id="quick-test-name" class="mono" type="text" spellcheck="false" autocomplete="off" placeholder="例如 [戏梦巴黎].The.Dreamers.2003.UNCUT.BluRay.720p.x264.AC3-CMCT.mkv">
-                <button id="quick-test-offline-btn" class="btn btn-outline btn-sm" type="button">快速离线测试</button>
                 <button id="quick-test-btn" class="btn btn-primary btn-sm" type="button">${currentTmdbEnabled ? '在线测试' : '测试识别'}</button>
               </div>
               <p id="quick-test-status" class="quick-test-status" hidden></p>
@@ -1977,14 +1976,13 @@
       syncWeightPresetFromInputs('cat3');
 
       const quickTestBtn = byId('quick-test-btn');
-      const quickTestOfflineBtn = byId('quick-test-offline-btn');
       const quickTestStatus = byId('quick-test-status');
       const quickTestInput = byId('quick-test-name');
       const quickTestResult = byId('quick-test-result');
       const QUICK_TEST_DEBOUNCE_MS = 400;
       let quickTestTimer = null;
       let quickTestController = null;
-      let lastQuickTestKey = '';
+      let lastQuickTestQuery = '';
 
       const onlineButtonLabel = () => (currentTmdbEnabled ? '在线测试' : '测试识别');
       const setQuickTestStatus = (message) => {
@@ -1993,11 +1991,8 @@
         quickTestStatus.hidden = !message;
       };
 
-      const renderQuickTestResult = (row, mode) => {
-        const modeLabel =
-          mode === 'online-tmdb' ? '在线测试（TMDB 辅助）'
-          : mode === 'online' ? '在线测试'
-          : '离线快速测试';
+      const renderQuickTestResult = (row) => {
+        const modeLabel = currentTmdbEnabled ? '在线测试（TMDB 辅助）' : '在线测试';
         quickTestResult.innerHTML = `<div class="preview-row ${row.changed ? 'is-changed' : ''}">
           <div class="preview-row-head">
             <span class="preview-name">${escapeHtml(row.name)}</span>
@@ -2019,7 +2014,7 @@
           quickTestController.abort();
           quickTestController = null;
         }
-        lastQuickTestKey = '';
+        lastQuickTestQuery = '';
         setQuickTestStatus('');
         quickTestResult.hidden = true;
         quickTestResult.innerHTML = '';
@@ -2040,16 +2035,14 @@
         quickTestBtn.textContent = onlineButtonLabel();
       };
 
-      const executeQuickTest = async (useTmdb, force) => {
+      const executeQuickTest = async (force) => {
         if (!document.body.contains(quickTestInput)) return;
         const name = quickTestInput.value.trim();
         if (!name) {
           resetQuickTestUi();
           return;
         }
-        const effectiveTmdb = Boolean(useTmdb && currentTmdbEnabled);
-        const key = `${effectiveTmdb ? 'online' : 'offline'}|${name}`;
-        if (!force && key === lastQuickTestKey && !quickTestResult.hidden) {
+        if (!force && name === lastQuickTestQuery && !quickTestResult.hidden) {
           return;
         }
         let draft;
@@ -2066,13 +2059,11 @@
         if (quickTestController) quickTestController.abort();
         const controller = new AbortController();
         quickTestController = controller;
-        lastQuickTestKey = key;
+        lastQuickTestQuery = name;
         quickTestResult.hidden = true;
         quickTestBtn.disabled = true;
-        quickTestBtn.textContent = effectiveTmdb ? '在线测试中…' : '测试中…';
-        setQuickTestStatus(
-          effectiveTmdb ? '正在查询 TMDB…' : (useTmdb ? '正在识别…' : '正在离线识别…'),
-        );
+        quickTestBtn.textContent = '测试中…';
+        setQuickTestStatus(currentTmdbEnabled ? '正在查询 TMDB…' : '正在识别…');
         try {
           const preview = await api('/api/settings/recognition/preview', {
             method: 'POST',
@@ -2080,20 +2071,16 @@
               settings: draft.settings,
               advanced_rules: draft.advanced_rules,
               samples: [name],
-              use_tmdb: effectiveTmdb,
             },
             signal: controller.signal,
           });
           if (controller.signal.aborted) return;
           const row = (preview.comparison || [])[0];
           if (!row) throw new Error('没有返回预览结果');
-          renderQuickTestResult(
-            row,
-            effectiveTmdb ? 'online-tmdb' : (useTmdb ? 'online' : 'offline'),
-          );
+          renderQuickTestResult(row);
         } catch (err) {
           if (err.name === 'AbortError' || controller.signal.aborted) return;
-          lastQuickTestKey = '';
+          lastQuickTestQuery = '';
           if (err.status !== 401) {
             quickTestResult.innerHTML = `<p class="form-error">${escapeHtml(err.message || '测试失败')}</p>`;
             quickTestResult.hidden = false;
@@ -2118,18 +2105,7 @@
             toast('请输入要测试的文件名', 'error');
             return;
           }
-          executeQuickTest(true, true);
-        });
-        quickTestOfflineBtn.addEventListener('click', () => {
-          if (quickTestTimer) {
-            clearTimeout(quickTestTimer);
-            quickTestTimer = null;
-          }
-          if (!quickTestInput.value.trim()) {
-            toast('请输入要测试的文件名', 'error');
-            return;
-          }
-          executeQuickTest(false, true);
+          executeQuickTest(true);
         });
         quickTestInput.addEventListener('input', () => {
           if (quickTestTimer) {
@@ -2144,7 +2120,7 @@
           }
           quickTestTimer = setTimeout(() => {
             quickTestTimer = null;
-            executeQuickTest(true, false);
+            executeQuickTest(false);
           }, QUICK_TEST_DEBOUNCE_MS);
         });
         quickTestInput.addEventListener('keydown', (event) => {
@@ -2158,7 +2134,7 @@
               toast('请输入要测试的文件名', 'error');
               return;
             }
-            executeQuickTest(true, true);
+            executeQuickTest(true);
           }
         });
       }

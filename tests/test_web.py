@@ -177,9 +177,9 @@ def test_static_ui_and_unauthenticated_access(env):
     assert "weight-preset" in js.text
     assert "快捷测试" not in js.text
     assert "quick-test-name" in js.text
-    assert "quick-test-offline-btn" in js.text
     assert "正在查询 TMDB" in js.text
-    assert "use_tmdb" in js.text
+    assert "快速离线测试" not in js.text
+    assert "quick-test-offline-btn" not in js.text
     assert "QUICK_TEST_DEBOUNCE_MS" in js.text
     assert "AbortController" in js.text
     assert "data-reset-group" in js.text
@@ -718,36 +718,6 @@ def test_recognition_preview_and_advanced_rules_apply_reset(env):
     assert reset_advanced.json()["advanced_rules"]["naming"]["cat3_chinese"] == env.rules.naming.cat3_chinese
     assert env.database.get_setting("advanced_rules") is None
     assert "PreviewTag" in env.database.get_setting("cat3_noise_words")
-
-
-def test_recognition_preview_use_tmdb_flag(env, monkeypatch):
-    monkeypatch.setenv("TMDB_ACCESS_TOKEN", "test-token")
-    calls: list[str] = []
-
-    def fake_enrich(client, name, config, rules, classification):
-        calls.append(name)
-        return classification
-
-    monkeypatch.setattr("app.web.enrich_with_tmdb", fake_enrich)
-    app = _make_app(env)
-    client = TestClient(app)
-    _login(client)
-    sample = "天蝎座之夜3ScorpioNights3（2022）高清中字98堂特供版.mp4"
-
-    offline = client.post(
-        "/api/settings/recognition/preview",
-        json={"settings": {}, "advanced_rules": None, "samples": [sample], "use_tmdb": False},
-    )
-    assert offline.status_code == 200
-    assert calls == []
-
-    online = client.post(
-        "/api/settings/recognition/preview",
-        json={"settings": {}, "advanced_rules": None, "samples": [sample], "use_tmdb": True},
-    )
-    assert online.status_code == 200
-    # 当前规则与草稿规则各分类一次
-    assert len(calls) == 2
 
 
 def test_toggle_dry_run_mode_override_and_approve_archives(env, clock):

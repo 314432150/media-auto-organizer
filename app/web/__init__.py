@@ -227,7 +227,6 @@ class RecognitionDraftRequest(BaseModel):
 
 class RecognitionPreviewRequest(RecognitionDraftRequest):
     samples: Optional[list[str]] = None
-    use_tmdb: bool = True
 
 
 DEFAULT_PREVIEW_SAMPLES = [
@@ -403,13 +402,10 @@ def create_app(
             "dry_run": effective_dry_run(),
         }
 
-    def _classify_preview(
-        name: str, cfg: AppConfig, rls: Rules, use_tmdb: bool = True
-    ):
+    def _classify_preview(name: str, cfg: AppConfig, rls: Rules):
         result = classify(name, cfg, rls)
         if (
-            use_tmdb
-            and tmdb_client is not None
+            tmdb_client is not None
             and result.media_type in (MediaType.CAT3, MediaType.UNKNOWN)
         ):
             try:
@@ -566,14 +562,13 @@ def create_app(
         else:
             samples = _default_preview_samples()
 
-        allow_tmdb = bool(payload.use_tmdb) and tmdb_client is not None
         comparison: list[dict[str, Any]] = []
         for sample in samples:
             before = _summarize_classification(
-                _classify_preview(sample, current_config, current_rules, allow_tmdb)
+                _classify_preview(sample, current_config, current_rules)
             )
             after = _summarize_classification(
-                _classify_preview(sample, draft_config, draft_rules, allow_tmdb)
+                _classify_preview(sample, draft_config, draft_rules)
             )
             comparison.append(
                 {
