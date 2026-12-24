@@ -149,6 +149,8 @@ cat3:
     - BluRay
     - BDRip
     - BRRip
+    - DVD
+    - DVDRip
     - WEB-DL
     - WEBRip
     - HDTV
@@ -168,6 +170,13 @@ cat3:
     - CHT
     - Japanese
     - Chinese
+    - Mandarin
+    - Cantonese
+    - French
+    - Korean
+    - English
+    - 国语
+    - 粤语
     - 中文字幕
     - 完整未删节
   # 额外匹配的标签正则（全小写比较）
@@ -175,7 +184,7 @@ cat3:
     - '^(?:hd|fhd|uhd)?(?:2160|1080|720|480)[pi]$'
     - '^[xh]26[45]$'
     - '^[0-9]{1,2}bit$'
-    - '^(?:bluray|bdrip|brrip|webrip|web-dl|hdtv|remux)$'
+    - '^(?:bluray|bdrip|brrip|webrip|web-dl|hdtv|remux|dvdrip)$'
   # 这些词可能是片名的一部分：只有在英文片名「尾部」且剥离后仍保留足够标题词时才剥离
   ambiguous_tags:
     - UNCUT
@@ -184,6 +193,11 @@ cat3:
     - HDR
     - Japanese
     - Chinese
+    - Mandarin
+    - Cantonese
+    - French
+    - Korean
+    - English
   # 括号内出现这些词时视为标签而不是标题
   bracket_tags:
     - 中文字幕

@@ -42,6 +42,13 @@ from app.recognizers.classifier import classify
             2003,
             "The Dreamers (2003)",
         ),
+        (
+            "机密重案之致命诱惑.Rock.on.Fire.1994.DVD.720P.H264.AAC.Mandarin",
+            "机密重案之致命诱惑",
+            "Rock on Fire",
+            1994,
+            "机密重案之致命诱惑 (1994)",
+        ),
     ],
 )
 def test_given_samples_and_english_only(name, zh, en, year, cleaned, rules):
