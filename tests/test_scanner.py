@@ -268,6 +268,7 @@ def test_multi_video_mixed_requires_review(env, clock):
     directory = env.download / "mixed"
     _write(directory / "SSNI-378.mp4", b"a")
     _write(directory / "HMN-204.mp4", b"bb")
+    _write(directory / "poster.jpg", b"jpg")
     scanner = _make_scanner(env, clock)
     _scan(scanner)
     clock.advance(STABLE)
@@ -279,6 +280,31 @@ def test_multi_video_mixed_requires_review(env, clock):
     assert len(tasks) == 1
     assert tasks[0]["suggested_type"] is None
     assert tasks[0]["suggested_title"] is None
+    assert "伴随文件" in tasks[0]["reason"]
+
+
+def test_multi_video_groups_clear_classified_with_archive_plan(env, clock):
+    import json
+
+    directory = env.download / "mixed"
+    _write(directory / "SSNI-378.mp4", b"aaa")
+    _write(directory / "SSNI-378.srt", b"srt")
+    _write(directory / "HMN-204.mp4", b"bbbb")
+    scanner = _make_scanner(env, clock)
+    _scan(scanner)
+    clock.advance(STABLE)
+    summary = _scan(scanner)
+    assert summary.classified == 1
+    item = env.database.get_item_by_source_path(str(directory))
+    assert item["status"] == ItemStatus.CLASSIFIED.value
+    assert item["original_name"] == "mixed"
+    assert item["archive_plan"] is not None
+    plan = json.loads(item["archive_plan"])
+    assert len(plan["groups"]) == 2
+    titles = {group["suggested_name"] for group in plan["groups"]}
+    assert titles == {"SSNI-378", "HMN-204"}
+    files = env.database.list_media_files(item["id"])
+    assert len(files) == 3
 
 
 def test_non_video_candidate_requires_review(env, clock):

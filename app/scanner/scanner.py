@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -336,6 +337,7 @@ class Scanner:
 
         classification_for_db = None
         review_task: Optional[ReviewTaskInput] = None
+        archive_plan_json: Optional[str] = None
 
         if analysis.errors:
             status_to_set = ItemStatus.REVIEW_REQUIRED
@@ -377,6 +379,26 @@ class Scanner:
                     suggested_type=classification.media_type.value,
                     suggested_title=classification.suggested_name,
                 )
+        elif analysis.structure.value == "MULTI_VIDEO_GROUPS_CLEAR" and analysis.groups:
+            status_to_set = ItemStatus.CLASSIFIED
+            original_name = entry.name
+            archive_plan_json = json.dumps(
+                {
+                    "groups": [
+                        {
+                            "media_type": group.classification.media_type.value,
+                            "original_name": group.classification.original_name,
+                            "suggested_name": group.classification.suggested_name,
+                            "confidence": group.classification.confidence,
+                            "decision": group.classification.decision.value,
+                            "videos": list(group.videos),
+                            "sidecars": list(group.sidecars),
+                        }
+                        for group in analysis.groups
+                    ]
+                },
+                ensure_ascii=False,
+            )
         elif analysis.structure.value in ("MULTI_VIDEO_SAME_TITLE", "MULTI_VIDEO_MIXED"):
             status_to_set = ItemStatus.REVIEW_REQUIRED
             original_name = entry.name
@@ -406,17 +428,19 @@ class Scanner:
             original_name=original_name,
             files=analysis.files,
             review_task=review_task,
+            archive_plan=archive_plan_json,
         )
 
         if status_to_set is ItemStatus.CLASSIFIED:
             summary.classified += 1
+            if analysis.structure.value == "MULTI_VIDEO_GROUPS_CLEAR":
+                message = f"多视频分组完成: {len(analysis.groups)} 组"
+            elif analysis.primary is not None and analysis.primary.suggested_name:
+                message = f"分类完成: {analysis.primary.suggested_name}"
+            else:
+                message = "分类完成"
             summary.events.append(
-                ScanEvent(
-                    source_path,
-                    "classified",
-                    status_to_set.value,
-                    f"分类完成: {analysis.primary.suggested_name if analysis.primary else ''}",
-                )
+                ScanEvent(source_path, "classified", status_to_set.value, message)
             )
         else:
             summary.review_required += 1

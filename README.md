@@ -2,21 +2,22 @@
 
 部署在 fnOS NAS（Docker Compose）上的媒体自动归档系统：扫描统一下载目录，识别 CAT3 与 JAV 视频并清洗文件名，归档到 Jellyfin 对应的媒体库。
 
-当前进度：**Phase 1（基础识别）与 Phase 2（扫描 / 稳定性检测 / FFprobe / 目录分析 / SQLite 状态记录）已完成**。Phase 3+（文件移动归档、人工审核 CLI、Docker 部署等）尚未实现。详细规范见 `AGENTS.md`。
-
-> Phase 2 仍然**只读文件系统**：只扫描、识别并写入 SQLite，不移动、重命名或删除任何媒体文件。
+当前进度：**Phase 1（基础识别）、Phase 2（扫描 / 稳定性检测 / FFprobe / 目录分析 / SQLite 状态记录）与 Phase 3（归档引擎）已完成**。Phase 4+（CLI 人工审核、Docker 部署等）尚未实现。详细规范见 `AGENTS.md`。
 
 ## 已实现能力
 
 - 配置与规则加载、严格校验（缺字段/未知字段/越界值直接报错）。
 - JAV 番号识别、CAT3 中英文标题/年份识别、发行标签清理、证据化置信度。
-- 分类决策：JAV 优先于 CAT3；置信度 ≥ 阈值且字段完整为 `AUTO_CANDIDATE`，否则 `REVIEW_REQUIRED`。
-- **定时扫描**：扫描 `paths.download` 第一层；忽略隐藏项与临时后缀（`rules.yaml` 的 `scan` 段可配置）。
-- **稳定性检测**：对文件/目录计算递归签名（相对路径 + 大小 + mtime），签名在 `scan.stable_seconds` 内不变并再次复核后才进入分析；源内容变化会重置等待。
-- **FFprobe**：确认真实视频流；未安装/执行失败会记录 `FAILED`，无有效视频流的目录进入人工审核。
-- **目录分析**：区分单视频文件、单视频目录（保留 srt/ass/图片/nfo 等伴随文件）、多视频目录（同一片名或多片混合，均进入人工审核，不做合并）。
-- **SQLite 状态记录**：`media_items` / `media_files` / `review_tasks` / `operation_logs` 四张表；含状态机校验、操作日志、`ANALYZING` 中断恢复与重分析幂等。
-- CLI `analyze`：展示识别结果；CLI `scan`：执行一次完整扫描流程；`python -m app.main`：按 `scan.interval_seconds` 定时循环扫描。
+- 定时扫描与稳定性检测：递归签名（相对路径 + 大小 + mtime），源变化重置等待；忽略隐藏项及多下载工具临时文件后缀。
+- FFprobe 确认真实视频流；无有效视频流或部分检测失败进入人工审核。
+- 目录分析：单视频文件、单视频目录（保留 srt/ass/图片/nfo 等伴随文件）、多视频目录（同一片名或伴随文件无法归属 → 审核；多部独立影片且伴随文件可唯一归属 → 清晰分组并归档到各自目录）。
+- SQLite 状态记录：`media_items` / `media_files` / `review_tasks` / `operation_logs`，含状态机校验、操作日志、`ANALYZING` 中断恢复与重分析幂等。
+- **归档引擎（Phase 3）**：
+  - **Dry Run 默认开启**（`general.dry_run: true`）：只计算目标路径、SHA-256 与冲突/重复检查，不移动文件，条目置为 `DRY_RUN`。
+  - 正式归档：恢复 `ARCHIVED` 前校验源签名、目标目录/文件冲突保护、SHA-256 重复检测。
+  - 安全移动：同盘 hardlink+unlink（不支持时检查后 rename），绝不覆盖；跨盘复制到隐藏临时文件 → SHA-256 校验 → 改名 → 删除源文件，校验失败保留源文件。
+  - 崩溃恢复：`ARCHIVING` 状态在下次运行时按 `media_files` 记录逐文件校验/续传；目标哈希不一致等异常记录为 `FAILED`。
+  - 冲突（目标目录已存在、目标文件已存在等）进入 `REVIEW_REQUIRED` 并生成审核任务；内容重复（SHA-256 与已归档主视频相同）进入 `DUPLICATE` 并保留源文件。
 
 ## CAT3 命名规则
 
@@ -26,18 +27,24 @@
 | 无中文名 + 英文名可靠 + 年份 | `English Title (Year)`，例如 `The Dreamers (2003)` |
 | 缺年份 / 清洗有歧义 / 仅英文但不可靠 | 不生成正式名称（`cleaned_title` 为空），进入人工审核 |
 
-实际文件名为基名加原始扩展名；目录名与基名一致。不得编造年份或翻译片名。
+实际文件名为基名加原始扩展名；目录名与基名一致。不得编造年份或翻译片名。归档时与主视频同名的伴随文件（字幕后缀等）改为标准基名，其余伴随文件保留原名和相对目录结构。
 
-## 扫描与状态机（Phase 2）
+## 状态机
 
-流程：`下载目录第一层条目 → 忽略隐藏/临时文件 → 递归签名 → 等待稳定并复核 → FFprobe 确认视频流 → 目录分析 + 分类 → 写入 SQLite`。
+```text
+DISCOVERED -> STABILIZING -> READY -> ANALYZING -> CLASSIFIED -> ARCHIVING -> ARCHIVED
+                                      |               |             |
+                                      v               v             v
+                               REVIEW_REQUIRED  DRY_RUN / DUPLICATE  FAILED
+```
 
-状态：`DISCOVERED → STABILIZING → READY → ANALYZING → CLASSIFIED`，异常分支为 `REVIEW_REQUIRED` / `FAILED`（Phase 3 才会进入 `ARCHIVING → ARCHIVED` / `DRY_RUN` / `DUPLICATE`）。
+- Phase 2 结束于 `CLASSIFIED` / `REVIEW_REQUIRED` / `FAILED`；Phase 3 负责 `CLASSIFIED → DRY_RUN/ARCHIVING → ARCHIVED`、`DUPLICATE`、冲突与恢复。
+- 已归档条目（`ARCHIVED` / `ARCHIVING`）不会被扫描自动重置；源内容变化只会重置未归档条目。
+- 多视频清晰分组条目会把分组信息保存在 `media_items.archive_plan`（JSON），归档后 `media_files.target_path` 记录每个文件的最终路径。
 
-- `CLASSIFIED`：单视频且分类置信度达标、无未解决告警（`media_files` 已记录主视频与伴随文件）。
-- `REVIEW_REQUIRED`：低置信、缺年份/告警、多视频目录、无有效视频流、FFprobe 部分失败等；同时在 `review_tasks` 写入 `PENDING` 任务。
-- `FAILED`：源路径消失、FFprobe 不可用或计算/分析异常。
-- 数据库已建表但 Phase 2 不写入 `target_path` / `sha256`（待 Phase 3 归档时填充）。
+## 忽略的临时文件
+
+`config/rules.yaml` 的 `scan.ignore_extensions` 覆盖：浏览器/通用（`.part` `.partial` `.crdownload` `.download` `.opdownload` `.tmp`）、网盘（`.downloading` `.baiduyun.*`）、BT/P2P（`.!qB` `.!ut` `.bc!` `.aria2` `.part.met` `.torrent`）、迅雷（`.xltd` `.xltd.cfg` `.td` `.td.cfg`）、FlashGet（`.jc!` `.jcd`），以及隐藏文件。
 
 ## 目录结构
 
@@ -47,22 +54,24 @@
 ├── README.md
 ├── requirements.txt / requirements-dev.txt
 ├── config/
-│   ├── config.yaml          # 主配置
+│   ├── config.yaml          # 主配置（general.dry_run 默认 true）
 │   └── rules.yaml           # 识别规则、扫描忽略项、ffprobe、命名模板
 ├── app/
-│   ├── cli.py               # python -m app.cli analyze|scan
-│   ├── main.py              # python -m app.main 常驻定时扫描
+│   ├── cli.py               # python -m app.cli analyze|scan|archive
+│   ├── main.py              # python -m app.main 常驻定时扫描 + 归档
 │   ├── config.py / models.py
 │   ├── recognizers/{jav,cat3,classifier}.py
 │   ├── scanner/{signature,scanner}.py
 │   ├── analyzer/{ffprobe,analyzer}.py
+│   ├── archive/{mover,engine}.py
 │   ├── database/{schema,repository}.py
 │   └── utils/{text,files}.py
 └── tests/
     ├── conftest.py
     ├── test_jav.py / test_cat3.py / test_classifier.py / test_config.py
     ├── test_ffprobe.py / test_analyzer.py / test_database.py
-    ├── test_scanner.py / test_cli_scan.py
+    ├── test_scanner.py / test_cli_scan.py / test_ignore_rules.py
+    ├── test_mover.py / test_archive.py
 ```
 
 ## 本地运行
@@ -82,13 +91,16 @@ python3 -m venv .venv
   '[戏梦巴黎].The.Dreamers.2003.UNCUT.BluRay.720p.x264.AC3-CMCT' \
   '银饰[完整未删节]Silver.Ornaments.Uncut.2005'
 
-# 执行一次扫描（写 SQLite，不移动文件）
+# 扫描一次（写 SQLite，不移动文件）
 .venv/bin/python -m app.cli scan --config config/config.yaml --rules config/rules.yaml
 
-# 常驻定时扫描（按 scan.interval_seconds 循环）
+# 归档一次（由 general.dry_run 决定演练还是正式移动）
+.venv/bin/python -m app.cli archive --config config/config.yaml --rules config/rules.yaml
+
+# 常驻定时扫描 + 归档（按 scan.interval_seconds 循环；--no-archive 只扫描）
 .venv/bin/python -m app.main --config config/config.yaml --rules config/rules.yaml
 # 仅运行若干轮后退出（便于调试）
 .venv/bin/python -m app.main --config config/config.yaml --rules config/rules.yaml --cycles 2
 ```
 
-说明：默认 `config.yaml` 中路径是容器内路径（`/downloads`、`/app/data/...`），本机调试时请复制一份配置并改为本地绝对路径；`analyze`/`scan` 均支持 `--json`。
+说明：默认 `config.yaml` 中路径是容器内路径（`/downloads`、`/app/data/...`），本机调试时请复制一份配置并改为本地绝对路径；`analyze` / `scan` / `archive` 均支持 `--json`。正式归档前请先确认 `general.dry_run` 已设为 `false`，并建议先用 Dry Run 检查结果。

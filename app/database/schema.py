@@ -45,6 +45,7 @@ ALLOWED_TRANSITIONS: dict[ItemStatus, frozenset[ItemStatus]] = {
             ItemStatus.STABILIZING,
             ItemStatus.FAILED,
             ItemStatus.DRY_RUN,
+            ItemStatus.DUPLICATE,
         }
     ),
     ItemStatus.ARCHIVING: frozenset(
@@ -63,7 +64,14 @@ ALLOWED_TRANSITIONS: dict[ItemStatus, frozenset[ItemStatus]] = {
     ItemStatus.FAILED: frozenset({ItemStatus.STABILIZING}),
     ItemStatus.DUPLICATE: frozenset({ItemStatus.STABILIZING}),
     ItemStatus.DRY_RUN: frozenset(
-        {ItemStatus.STABILIZING, ItemStatus.CLASSIFIED, ItemStatus.ARCHIVING}
+        {
+            ItemStatus.STABILIZING,
+            ItemStatus.CLASSIFIED,
+            ItemStatus.ARCHIVING,
+            ItemStatus.DUPLICATE,
+            ItemStatus.REVIEW_REQUIRED,
+            ItemStatus.FAILED,
+        }
     ),
 }
 
@@ -121,7 +129,8 @@ CREATE TABLE IF NOT EXISTS media_items (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     error_message TEXT,
-    signature_since TEXT
+    signature_since TEXT,
+    archive_plan TEXT
 );
 
 CREATE TABLE IF NOT EXISTS media_files (

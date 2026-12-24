@@ -1,0 +1,144 @@
+"""安全文件移动：同盘原子不覆盖移动；跨盘复制→SHA-256 校验→再删除源文件。"""
+
+from __future__ import annotations
+
+import errno
+import hashlib
+import os
+import shutil
+from pathlib import Path
+
+CHUNK_SIZE = 1024 * 1024
+
+_FALLBACK_ERRNOS = {
+    errno.EPERM,
+    errno.EOPNOTSUPP,
+    errno.ENOSYS,
+    errno.EMLINK,
+    errno.EXDEV,
+    errno.EACCES,
+}
+
+
+class MoveError(RuntimeError):
+    """安全移动失败。"""
+
+
+class TargetExistsError(MoveError):
+    """目标已存在；绝不覆盖。"""
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(CHUNK_SIZE), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _same_device(source: Path, target: Path) -> bool:
+    return os.stat(source).st_dev == os.stat(target.parent).st_dev
+
+
+def _move_no_overwrite(source: Path, target: Path) -> None:
+    """原子地把 source 移动到 target，绝不覆盖已存在的 target。"""
+
+    try:
+        os.link(source, target)
+    except FileExistsError as exc:
+        raise TargetExistsError(f"目标已存在，拒绝覆盖: {target}") from exc
+    except OSError as exc:
+        if exc.errno in _FALLBACK_ERRNOS:
+            if target.exists():
+                raise TargetExistsError(f"目标已存在，拒绝覆盖: {target}") from exc
+            try:
+                os.rename(source, target)
+            except OSError as rename_exc:
+                raise MoveError(f"移动失败: {source} -> {target}: {rename_exc}") from rename_exc
+            return
+        raise MoveError(f"移动失败: {source} -> {target}: {exc}") from exc
+    try:
+        source.unlink()
+    except OSError as exc:
+        try:
+            target.unlink()
+        except OSError:
+            pass
+        raise MoveError(f"删除已链接的源文件失败: {source}: {exc}") from exc
+
+
+def _cleanup_stale_temp_files(target: Path) -> None:
+    try:
+        for candidate in target.parent.glob(f".tmp-archive-*-{target.name}"):
+            try:
+                candidate.unlink()
+            except OSError:
+                continue
+    except OSError:
+        return
+
+
+def _copy_then_delete(source: Path, target: Path) -> None:
+    """跨文件系统：复制到临时文件 → 校验 SHA-256 → 原子改名 → 删除源文件。"""
+
+    if target.exists():
+        raise TargetExistsError(f"目标已存在，拒绝覆盖: {target}")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _cleanup_stale_temp_files(target)
+        source_hash = sha256_file(source)
+        temp = target.parent / f".tmp-archive-{os.getpid()}-{os.urandom(4).hex()}-{target.name}"
+    except OSError as exc:
+        raise MoveError(f"准备跨盘复制失败: {source} -> {target}: {exc}") from exc
+
+    try:
+        try:
+            shutil.copy2(source, temp)
+        except OSError as exc:
+            raise MoveError(f"跨盘复制失败: {source} -> {target}: {exc}") from exc
+
+        try:
+            copied_hash = sha256_file(temp)
+        except OSError as exc:
+            raise MoveError(f"复制后计算 SHA-256 失败: {temp}: {exc}") from exc
+        if copied_hash != source_hash:
+            raise MoveError(f"SHA-256 校验失败，保留源文件: {source} -> {target}")
+
+        if target.exists():
+            raise TargetExistsError(f"目标已存在，拒绝覆盖: {target}")
+        _move_no_overwrite(temp, target)
+
+        try:
+            source.unlink()
+        except OSError as exc:
+            raise MoveError(f"目标已校验但删除源文件失败（可由恢复流程继续）: {source}: {exc}") from exc
+    finally:
+        if temp.exists():
+            try:
+                temp.unlink()
+            except OSError:
+                pass
+
+
+def safe_move_file(source: Path, target: Path, *, verify_sha256: bool = True) -> None:
+    """安全移动单个文件。
+
+    - 同文件系统：优先 hardlink + unlink（原子且不覆盖），不支持时回退检查后 rename。
+    - 跨文件系统：始终复制 → SHA-256 校验 → 原子改名 → 删除源文件；
+      校验失败时保留源文件。``verify_sha256`` 保留作接口参数，跨盘始终校验。
+    """
+
+    if not source.is_file():
+        raise MoveError(f"源文件不存在: {source}")
+    if target.exists():
+        raise TargetExistsError(f"目标已存在，拒绝覆盖: {target}")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        same_device = _same_device(source, target)
+    except OSError as exc:
+        raise MoveError(f"移动前检查失败: {source} -> {target}: {exc}") from exc
+
+    if same_device:
+        _move_no_overwrite(source, target)
+        return
+    _copy_then_delete(source, target)

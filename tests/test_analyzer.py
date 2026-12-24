@@ -69,15 +69,34 @@ def test_multi_video_same_title(env):
     assert result.warnings
 
 
-def test_multi_video_mixed(env):
+def test_multi_video_groups_clear(env):
+    directory = env.download / "mixed"
+    _write(directory / "SSNI-378.mp4", b"a")
+    _write(directory / "SSNI-378.srt", b"srt")
+    _write(directory / "HMN-204.mp4", b"bb")
+    _write(directory / "HMN-204.chs.srt", b"srt2")
+    result = Analyzer(env.config, env.rules, probe=_video_probe).analyze(directory)
+    assert result.structure is StructureKind.MULTI_VIDEO_GROUPS_CLEAR
+    assert result.primary is None
+    assert len(result.groups) == 2
+    by_title = {group.classification.suggested_name: group for group in result.groups}
+    assert set(by_title) == {"SSNI-378", "HMN-204"}
+    assert Path(by_title["SSNI-378"].videos[0]).name == "SSNI-378.mp4"
+    assert [Path(p).name for p in by_title["SSNI-378"].sidecars] == ["SSNI-378.srt"]
+    assert [Path(p).name for p in by_title["HMN-204"].sidecars] == ["HMN-204.chs.srt"]
+
+
+def test_multi_video_mixed_with_unattributable_sidecar(env):
     directory = env.download / "mixed"
     _write(directory / "SSNI-378.mp4", b"a")
     _write(directory / "HMN-204.mp4", b"bb")
+    _write(directory / "poster.jpg", b"jpg")
     result = Analyzer(env.config, env.rules, probe=_video_probe).analyze(directory)
     assert result.structure is StructureKind.MULTI_VIDEO_MIXED
+    assert result.groups == []
     assert result.common_suggested_title is None
     assert result.common_media_type is None
-    assert result.warnings
+    assert any("伴随文件" in warning for warning in result.warnings)
 
 
 def test_non_video_candidate_reports_no_valid_video(env):

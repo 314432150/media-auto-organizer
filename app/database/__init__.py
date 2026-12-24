@@ -1,6 +1,11 @@
 """SQLite 持久层。"""
 
-from .repository import AnalysisFileRecord, Database, ReviewTaskInput
+from .repository import (
+    AnalysisFileRecord,
+    ArchiveFileUpdate,
+    Database,
+    ReviewTaskInput,
+)
 from .schema import (
     ACTIVE_STATUSES,
     ALLOWED_TRANSITIONS,
@@ -15,6 +20,7 @@ __all__ = [
     "ACTIVE_STATUSES",
     "ALLOWED_TRANSITIONS",
     "AnalysisFileRecord",
+    "ArchiveFileUpdate",
     "DONE_STATUSES",
     "Database",
     "InvalidTransitionError",

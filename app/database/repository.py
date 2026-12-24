@@ -33,6 +33,13 @@ class ReviewTaskInput:
     suggested_target: Optional[str] = None
 
 
+@dataclass(frozen=True)
+class ArchiveFileUpdate:
+    source_path: str
+    target_path: str
+    sha256: Optional[str] = None
+
+
 class Database:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
@@ -55,6 +62,12 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(SCHEMA_SQL)
+            columns = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(media_items)").fetchall()
+            }
+            if "archive_plan" not in columns:
+                conn.execute("ALTER TABLE media_items ADD COLUMN archive_plan TEXT")
 
     # ------------------------------------------------------------ 日志
 
@@ -241,7 +254,8 @@ class Database:
                     updated_at = ?, error_message = NULL,
                     media_type = NULL, original_name = NULL, cleaned_title = NULL,
                     chinese_title = NULL, english_title = NULL, year = NULL,
-                    media_code = NULL, confidence = NULL, target_path = NULL
+                    media_code = NULL, confidence = NULL, target_path = NULL,
+                    archive_plan = NULL
                 WHERE id = ?
                 """,
                 (signature, now_iso, ItemStatus.STABILIZING.value, now_iso, item_id),
@@ -305,6 +319,7 @@ class Database:
         original_name: Optional[str] = None,
         files: Sequence[AnalysisFileRecord] = (),
         review_task: Optional[ReviewTaskInput] = None,
+        archive_plan: Optional[str] = None,
     ) -> None:
         """保存 ANALYZING 的结果（CLASSIFIED / REVIEW_REQUIRED），幂等覆盖旧结果。"""
 
@@ -341,7 +356,8 @@ class Database:
                 UPDATE media_items SET
                     media_type = ?, original_name = ?, cleaned_title = ?,
                     chinese_title = ?, english_title = ?, year = ?, media_code = ?,
-                    confidence = ?, status = ?, error_message = NULL, updated_at = ?
+                    confidence = ?, status = ?, error_message = NULL, updated_at = ?,
+                    archive_plan = ?
                 WHERE id = ?
                 """,
                 (
@@ -355,6 +371,7 @@ class Database:
                     confidence,
                     target.value,
                     now_iso,
+                    archive_plan,
                     item_id,
                 ),
             )
@@ -410,3 +427,130 @@ class Database:
                 source_path=row["source_path"],
                 result=target.value,
             )
+
+    # ------------------------------------------------------------ 归档支持
+
+    def add_operation_log(
+        self,
+        item_id: Optional[int],
+        operation: str,
+        now_iso: str,
+        *,
+        source_path: Optional[str] = None,
+        target_path: Optional[str] = None,
+        result: Optional[str] = None,
+        error_message: Optional[str] = None,
+    ) -> None:
+        with self._connect() as conn:
+            self._log(
+                conn,
+                item_id,
+                operation,
+                now_iso,
+                source_path=source_path,
+                target_path=target_path,
+                result=result,
+                error_message=error_message,
+            )
+
+    def add_review_task(
+        self, item_id: int, now_iso: str, review_task: ReviewTaskInput
+    ) -> None:
+        """为条目追加 PENDING 审核任务，旧 PENDING 任务标记为 SUPERSEDED。"""
+
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE review_tasks
+                SET status = 'SUPERSEDED', resolved_at = ?
+                WHERE media_item_id = ? AND status = 'PENDING'
+                """,
+                (now_iso, item_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO review_tasks
+                    (media_item_id, reason, suggested_type, suggested_title,
+                     suggested_target, status, created_at, resolved_at)
+                VALUES (?, ?, ?, ?, ?, 'PENDING', ?, NULL)
+                """,
+                (
+                    item_id,
+                    review_task.reason,
+                    review_task.suggested_type,
+                    review_task.suggested_title,
+                    review_task.suggested_target,
+                    now_iso,
+                ),
+            )
+
+    def find_archived_primary_by_sha256(
+        self, sha256: str, exclude_item_id: Optional[int] = None
+    ) -> Optional[dict]:
+        """查找已归档条目中内容相同的视频文件（重复检测）。"""
+
+        query = """
+            SELECT mf.*, mi.id AS item_id, mi.source_path AS item_source_path,
+                   mi.target_path AS item_target_path
+            FROM media_files mf
+            JOIN media_items mi ON mi.id = mf.media_item_id
+            WHERE mi.status = ? AND mf.is_primary = 1 AND mf.sha256 = ?
+        """
+        params: list[object] = [ItemStatus.ARCHIVED.value, sha256]
+        if exclude_item_id is not None:
+            query += " AND mi.id != ?"
+            params.append(exclude_item_id)
+        query += " ORDER BY mf.id LIMIT 1"
+        with self._connect() as conn:
+            row = conn.execute(query, params).fetchone()
+            return dict(row) if row is not None else None
+
+    def store_planned_archive(
+        self,
+        item_id: int,
+        new_status: ItemStatus | str,
+        target_path: Optional[str],
+        files: Sequence[ArchiveFileUpdate],
+        now_iso: str,
+        *,
+        operation: str,
+        result: Optional[str] = None,
+    ) -> None:
+        """记录归档/演练计划：更新状态、目标路径与 SHA-256（单事务）。"""
+
+        target = ItemStatus(new_status) if not isinstance(new_status, ItemStatus) else new_status
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM media_items WHERE id = ?", (item_id,)).fetchone()
+            if row is None:
+                raise KeyError(f"media_item 不存在: {item_id}")
+            current = ItemStatus(row["status"])
+            validate_transition(current, target)
+            conn.execute(
+                """
+                UPDATE media_items
+                SET status = ?, target_path = ?, updated_at = ?, error_message = NULL
+                WHERE id = ?
+                """,
+                (target.value, target_path, now_iso, item_id),
+            )
+            for update in files:
+                conn.execute(
+                    """
+                    UPDATE media_files
+                    SET target_path = ?, sha256 = ?
+                    WHERE media_item_id = ? AND source_path = ?
+                    """,
+                    (update.target_path, update.sha256, item_id, update.source_path),
+                )
+            self._log(
+                conn,
+                item_id,
+                operation,
+                now_iso,
+                source_path=row["source_path"],
+                target_path=target_path,
+                result=result if result is not None else f"{current.value}->{target.value}",
+            )
+
+    def list_media_files_with_item(self, item_id: int) -> list[dict]:
+        return self.list_media_files(item_id)

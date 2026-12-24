@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import Optional, Sequence
 
+from .archive import ArchiveEngine, ArchiveSummary
 from .config import ConfigError, load_config
 from .database import Database
 from .models import (
@@ -51,6 +52,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "scan", help="执行一次下载目录扫描、稳定性检测、目录分析与分类（不移动文件）"
     )
     _add_config_arguments(scan)
+
+    archive = subparsers.add_parser(
+        "archive", help="对已分类条目执行 Dry Run 或正式归档（遵循 general.dry_run）"
+    )
+    _add_config_arguments(archive)
     return parser
 
 
@@ -119,6 +125,24 @@ def _format_scan_summary(summary: ScanSummary) -> str:
     return "\n".join(lines)
 
 
+def _format_archive_summary(summary: ArchiveSummary) -> str:
+    mode = "Dry Run" if summary.dry_run else "正式归档"
+    lines = [
+        f"归档完成 ({mode}): "
+        f"已归档 {summary.archived}, "
+        f"演练 {summary.dry_run_planned}, "
+        f"重复 {summary.duplicates}, "
+        f"需审核 {summary.review_required}, "
+        f"失败 {summary.failed}, "
+        f"重置 {summary.reset}, "
+        f"恢复 {summary.recovered}"
+    ]
+    for event in summary.events:
+        detail = f" ({event.message})" if event.message else ""
+        lines.append(f"  [{event.action}] {event.source_path} -> {event.status}{detail}")
+    return "\n".join(lines)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -160,6 +184,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(json.dumps(dataclasses.asdict(summary), ensure_ascii=False, indent=2))
         else:
             print(_format_scan_summary(summary))
+        return 0
+
+    if args.command == "archive":
+        database = Database(config.paths.database)
+        try:
+            database.init_schema()
+            engine = ArchiveEngine(config, rules, database)
+            summary = engine.archive_once()
+        except OSError as exc:
+            print(f"归档失败: {exc}", file=sys.stderr)
+            return 2
+
+        if args.as_json:
+            print(json.dumps(dataclasses.asdict(summary), ensure_ascii=False, indent=2))
+        else:
+            print(_format_archive_summary(summary))
         return 0
 
     parser.print_help()

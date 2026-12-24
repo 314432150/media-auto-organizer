@@ -9,7 +9,7 @@ from typing import Callable, Optional
 
 from ..config import AppConfig, Rules
 from ..database.repository import AnalysisFileRecord
-from ..models import ClassificationResult, MediaType
+from ..models import ClassificationResult, Decision, MediaType
 from ..recognizers.classifier import classify
 from ..utils.files import (
     FileSnapshot,
@@ -25,9 +25,17 @@ ProbeFn = Callable[[Path], ProbeResult]
 class StructureKind(str, Enum):
     SINGLE_FILE = "SINGLE_FILE"
     SINGLE_VIDEO_DIR = "SINGLE_VIDEO_DIR"
+    MULTI_VIDEO_GROUPS_CLEAR = "MULTI_VIDEO_GROUPS_CLEAR"
     MULTI_VIDEO_SAME_TITLE = "MULTI_VIDEO_SAME_TITLE"
     MULTI_VIDEO_MIXED = "MULTI_VIDEO_MIXED"
     NO_VALID_VIDEO = "NO_VALID_VIDEO"
+
+
+@dataclass(frozen=True)
+class VideoGroup:
+    classification: ClassificationResult
+    videos: list[str] = field(default_factory=list)
+    sidecars: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -43,6 +51,7 @@ class AnalysisResult:
     common_media_type: Optional[MediaType] = None
     warnings: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    groups: list[VideoGroup] = field(default_factory=list)
 
 
 class Analyzer:
@@ -182,9 +191,32 @@ class Analyzer:
             else:
                 identities.add((result.media_type.value, result.suggested_name))
 
+        if None not in identities and len(identities) == len(classifications):
+            groups = self._group_clear_mixed(
+                valid, invalid, snapshots, valid_paths, classifications
+            )
+            if groups is not None:
+                return AnalysisResult(
+                    structure=StructureKind.MULTI_VIDEO_GROUPS_CLEAR,
+                    files=file_records,
+                    videos=videos,
+                    sidecars=sidecars,
+                    invalid_videos=invalid_videos,
+                    classifications=classifications,
+                    primary=None,
+                    common_suggested_title=None,
+                    common_media_type=None,
+                    warnings=[f"已识别为多部独立影片并完成分组: {len(groups)} 组"],
+                    errors=errors,
+                    groups=groups,
+                )
+
         if None in identities or len(identities) != 1:
             structure = StructureKind.MULTI_VIDEO_MIXED
-            warnings.append("目录包含多个视频，影片身份不一致或无法确认")
+            if None not in identities and len(identities) == len(classifications):
+                warnings.append("目录包含多个视频且伴随文件无法明确归属，需人工审核")
+            else:
+                warnings.append("目录包含多个视频，影片身份不一致或无法确认")
             common_title = None
             common_type = None
         else:
@@ -208,3 +240,56 @@ class Analyzer:
             warnings=warnings,
             errors=errors,
         )
+
+    def _group_clear_mixed(
+        self,
+        valid: list[FileSnapshot],
+        invalid: list[FileSnapshot],
+        snapshots: list[FileSnapshot],
+        valid_paths: set[str],
+        classifications: list[ClassificationResult],
+    ) -> Optional[list[VideoGroup]]:
+        """多视频目录：仅当每部影片分类可靠、身份互不相同且伴随文件可唯一归属时返回分组。"""
+
+        if invalid:
+            return None
+        if any(
+            result.decision is not Decision.AUTO_CANDIDATE
+            or result.suggested_name is None
+            for result in classifications
+        ):
+            return None
+
+        video_stems = {snapshot.path: Path(snapshot.path).stem for snapshot in valid}
+        assigned_sidecars: dict[str, list[str]] = {snapshot.path: [] for snapshot in valid}
+
+        for snapshot in snapshots:
+            if snapshot.path in valid_paths:
+                continue
+            sidecar_stem = Path(snapshot.path).stem
+            matches = [
+                video_path
+                for video_path, video_stem in video_stems.items()
+                if sidecar_stem == video_stem or sidecar_stem.startswith(video_stem + ".")
+            ]
+            if not matches:
+                return None
+            # 多个视频 stem 存在前缀关系时选择最长匹配，避免归属歧义
+            best_length = max(len(video_stems[video_path]) for video_path in matches)
+            longest = [
+                video_path for video_path in matches if len(video_stems[video_path]) == best_length
+            ]
+            if len(longest) != 1:
+                return None
+            assigned_sidecars[longest[0]].append(snapshot.path)
+
+        groups: list[VideoGroup] = []
+        for result, snapshot in zip(classifications, valid):
+            groups.append(
+                VideoGroup(
+                    classification=result,
+                    videos=[snapshot.path],
+                    sidecars=assigned_sidecars[snapshot.path],
+                )
+            )
+        return groups
