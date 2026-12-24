@@ -1,0 +1,44 @@
+"""Phase 5 部署文件静态检查（仅读取仓库内文本，不需要 Docker daemon）。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_dockerfile_best_practices():
+    text = (PROJECT_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "FROM python:3.12-slim" in text
+    assert "ffmpeg" in text
+    assert "USER 1000:1001" in text
+    assert "EXPOSE" not in text
+    assert "privileged" not in text.lower()
+    assert "app.main" in text
+    assert "/app/config/config.yaml" in text
+    assert "/app/config/rules.yaml" in text
+
+
+def test_dockerignore_excludes_dev_artifacts():
+    lines = {
+        line.strip()
+        for line in (PROJECT_ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    }
+    assert {".git", ".venv", "__pycache__", "tests", "logs"} <= lines
+
+
+def test_deploy_guide_covers_required_topics():
+    text = (PROJECT_ROOT / "DEPLOY.md").read_text(encoding="utf-8")
+    for keyword in (
+        "/vol1/1000/docker/compose/media-organizer",
+        "/vol1/1000/docker/appdata/media-organizer",
+        "docker compose config",
+        "docker compose build",
+        "docker compose up -d",
+        "dry_run",
+        "DOWNLOADS_MODE",
+        "review list",
+        "organizer.log",
+    ):
+        assert keyword in text

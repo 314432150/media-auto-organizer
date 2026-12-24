@@ -2,7 +2,7 @@
 
 部署在 fnOS NAS（Docker Compose）上的媒体自动归档系统：扫描统一下载目录，识别 CAT3 与 JAV 视频并清洗文件名，归档到 Jellyfin 对应的媒体库。
 
-当前进度：**Phase 1（基础识别）、Phase 2（扫描 / 稳定性检测 / FFprobe / 目录分析 / SQLite 状态记录）、Phase 3（归档引擎）与 Phase 4（人工审核 CLI 与安全归档）已完成**。Phase 5（Docker 部署）等尚未实现。详细规范见 `AGENTS.md`。
+当前进度：**Phase 1（基础识别）、Phase 2（扫描 / 稳定性检测 / FFprobe / 目录分析 / SQLite 状态记录）、Phase 3（归档引擎）、Phase 4（人工审核 CLI 与安全归档）与 Phase 5（Docker 部署）已完成**。详细部署步骤见 `DEPLOY.md`，业务规范见 `AGENTS.md`。
 
 ## 已实现能力
 
@@ -23,6 +23,7 @@
   - `review edit <任务ID>`：修改媒体类型（`--type`）、中文片名、英文片名、年份、JAV 番号或直接指定目标名称（`--name`）；修改后自动重算标准名称并更新审核建议。
   - `review approve <任务ID>`：重新校验源签名（源内容变化则拒绝确认并重置为 `STABILIZING`）→ 条目转 `CLASSIFIED` → 调用归档引擎做冲突/去重/安全移动（遵循 `general.dry_run`），人工确认不会绕过任何安全校验。
   - `review reject <任务ID>`：标记任务为 `REJECTED`，条目不归档；可附带 `--reason`。
+- **Docker 部署（Phase 5）**：`Dockerfile`（Python 3.12 + ffmpeg/ffprobe，非 root `1000:1001`）、`DEPLOY.md` 部署指南、宿主 `compose/media-organizer/docker-compose.yml`（无端口、无 privileged、只读根文件系统、`read_only` 挂载配置、标签 `restart: unless-stopped`、`init: true`、下载目录默认 `ro`）。常驻进程写入持久化滚动日志 `logs/organizer.log`，支持 SIGTERM 优雅退出，重启后自动恢复 `ARCHIVING` 条目。
 
 ## CAT3 命名规则
 
@@ -56,6 +57,8 @@ DISCOVERED -> STABILIZING -> READY -> ANALYZING -> CLASSIFIED -> ARCHIVING -> AR
 ```text
 .
 ├── AGENTS.md
+├── DEPLOY.md                # 部署 / Dry Run 切换 / 备份恢复 / 排障
+├── Dockerfile / .dockerignore
 ├── README.md
 ├── requirements.txt / requirements-dev.txt
 ├── config/
@@ -70,6 +73,7 @@ DISCOVERED -> STABILIZING -> READY -> ANALYZING -> CLASSIFIED -> ARCHIVING -> AR
 │   ├── analyzer/{ffprobe,analyzer}.py
 │   ├── archive/{mover,engine}.py
 │   ├── review.py            # Phase 4 人工审核业务
+│   ├── logging_setup.py     # 持久化滚动日志
 │   ├── database/{schema,repository}.py
 │   └── utils/{text,files}.py
 └── tests/
@@ -79,6 +83,7 @@ DISCOVERED -> STABILIZING -> READY -> ANALYZING -> CLASSIFIED -> ARCHIVING -> AR
     ├── test_scanner.py / test_cli_scan.py / test_ignore_rules.py
     ├── test_mover.py / test_archive.py
     ├── test_review.py
+    ├── test_deploy_files.py
 ```
 
 ## 本地运行
@@ -119,15 +124,24 @@ python3 -m venv .venv
 
 说明：默认 `config.yaml` 中路径是容器内路径（`/downloads`、`/app/data/...`），本机调试时请复制一份配置并改为本地绝对路径；`analyze` / `scan` / `archive` / `review` 均支持 `--json`。正式归档前请先确认 `general.dry_run` 已设为 `false`，并建议先用 Dry Run 检查结果。
 
-## Docker 目录规划（Phase 5 部署使用）
+## Docker 目录（已落盘）
 
 ```text
 /vol1/1000/docker/
 ├── compose/media-organizer/
-│   ├── .env                  # COMPOSE_PROJECT_NAME / TZ
-│   └── docker-compose.yml    # 编排文件（Phase 5 创建）
+│   ├── .env                  # COMPOSE_PROJECT_NAME / TZ / PUID / PGID / 路径 / DOWNLOADS_MODE
+│   └── docker-compose.yml    # 编排文件（build 镜像、只读根文件系统、无端口、无 privileged）
 └── appdata/media-organizer/
     ├── config/{config.yaml, rules.yaml}   # 持久化配置
     ├── data/                              # organizer.sqlite3
-    └── logs/                              # 运行日志
+    └── logs/                              # organizer.log（5MB × 3 滚动）
+```
+
+部署命令见 `DEPLOY.md`：
+
+```bash
+cd /vol1/1000/docker/compose/media-organizer
+docker compose config
+docker compose build
+docker compose up -d
 ```
