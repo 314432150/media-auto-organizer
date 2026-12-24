@@ -105,6 +105,45 @@
     return text ? text : null;
   }
 
+  const EYE_ICON = `<svg class="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/></svg>`;
+  const EYE_OFF_ICON = `<svg class="icon-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-8-11-8a18.5 18.5 0 0 1 5.06-5.94M9.9 4.24A10.94 10.94 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
+
+  function enhancePasswordInputs(root) {
+    $$('input[type="password"]', root || document).forEach((input) => {
+      if (input.dataset.eyeEnhanced === '1') return;
+      input.dataset.eyeEnhanced = '1';
+      const wrapper = document.createElement('div');
+      wrapper.className = 'password-wrap';
+      input.parentNode.insertBefore(wrapper, input);
+      wrapper.appendChild(input);
+
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'password-toggle';
+      toggle.setAttribute('aria-label', '显示密码');
+      toggle.title = '显示密码';
+      toggle.innerHTML = EYE_ICON + EYE_OFF_ICON;
+      toggle.addEventListener('click', () => {
+        const visible = input.type === 'password';
+        input.type = visible ? 'text' : 'password';
+        toggle.classList.toggle('is-visible', visible);
+        toggle.setAttribute('aria-label', visible ? '隐藏密码' : '显示密码');
+        toggle.title = visible ? '隐藏密码' : '显示密码';
+      });
+      wrapper.appendChild(toggle);
+    });
+  }
+
+  function resetPasswordVisibility(root) {
+    $$('.password-toggle.is-visible', root || document).forEach((toggle) => {
+      const input = toggle.closest('.password-wrap')?.querySelector('input');
+      if (input) input.type = 'password';
+      toggle.classList.remove('is-visible');
+      toggle.setAttribute('aria-label', '显示密码');
+      toggle.title = '显示密码';
+    });
+  }
+
   function badge(text, tone) {
     return `<span class="pill pill-${tone || 'neutral'}">${escapeHtml(text)}</span>`;
   }
@@ -229,6 +268,7 @@
         const result = await api('/api/login', { method: 'POST', body: { username, password } });
         state.user = result.username;
         byId('login-password').value = '';
+        resetPasswordVisibility(byId('login-form'));
         showAppView();
         await refreshOverviewQuiet();
         await loadCurrentView();
@@ -866,6 +906,8 @@
         </div>
       `;
 
+      enhancePasswordInputs(container);
+
       const toggleButton = byId('toggle-mode-btn');
       if (toggleButton) {
         toggleButton.addEventListener('click', async () => {
@@ -962,6 +1004,7 @@
               body: { current_password: currentPassword, new_password: newPassword },
             });
             form.reset();
+            resetPasswordVisibility(form);
             toast('登录密码已更新，其他会话已失效', 'success');
           } catch (err) {
             if (err.status !== 401) {
@@ -984,6 +1027,7 @@
   async function init() {
     bindLogin();
     bindShell();
+    enhancePasswordInputs(document);
     try {
       const me = await api('/api/me');
       state.user = me.username;

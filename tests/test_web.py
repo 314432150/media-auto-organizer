@@ -138,6 +138,12 @@ def test_static_ui_and_unauthenticated_access(env):
     js = client.get("/static/app.js")
     assert js.status_code == 200
     assert "/api/login" in js.text
+    assert "enhancePasswordInputs" in js.text
+    assert "password-toggle" in js.text
+    assert "显示密码" in js.text
+    assert "隐藏密码" in js.text
+    assert ".password-toggle" in css.text
+    assert ".icon-eye-off" in css.text
 
     assert client.get("/api/health").json() == {"status": "ok"}
     for path in ("/api/me", "/api/overview", "/api/reviews", "/api/items"):
