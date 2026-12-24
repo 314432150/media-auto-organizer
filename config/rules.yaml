@@ -25,16 +25,34 @@ scan:
   # 扫描阶段忽略隐藏文件/目录与下载中的临时文件
   ignore_hidden: true
   ignore_extensions:
+    # 通用 / 浏览器（Chrome/Edge/Chromium、Firefox/Safari、Opera、旧 IE、wget/curl 等）
     - .part
-    - .!qB
+    - .partial
     - .crdownload
+    - .download
+    - .opdownload
     - .tmp
-    - .torrent
+    # 网盘客户端（百度网盘等，统一以 .downloading 结尾）
+    - .downloading
+    - .baiduyun.downloading
+    - .baiduyun.p.downloading
+    - .baiduyun.downloading.cfg
+    - .baiduyun.p.downloading.cfg
+    # BT / P2P（qBittorrent、uTorrent/BitTorrent、BitComet、aria2、eMule、Transmission/Deluge）
+    - .!qB
+    - .!ut
+    - .bc!
     - .aria2
+    - .part.met
+    - .torrent
+    # 迅雷
     - .xltd
     - .xltd.cfg
     - .td
     - .td.cfg
+    # 网际快车 FlashGet
+    - .jc!
+    - .jcd
   ffprobe_executable: ffprobe
   ffprobe_timeout_seconds: 30
   subtitle_extensions:

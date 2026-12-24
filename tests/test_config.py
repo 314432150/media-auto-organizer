@@ -174,6 +174,12 @@ def test_scan_rules_loaded(rules_path):
     assert ".xltd.cfg" in rules.scan.ignore_extensions
     assert ".td" in rules.scan.ignore_extensions
     assert ".td.cfg" in rules.scan.ignore_extensions
+    assert ".!ut" in rules.scan.ignore_extensions
+    assert ".bc!" in rules.scan.ignore_extensions
+    assert ".baiduyun.p.downloading" in rules.scan.ignore_extensions
+    assert ".opdownload" in rules.scan.ignore_extensions
+    assert ".partial" in rules.scan.ignore_extensions
+    assert ".jc!" in rules.scan.ignore_extensions
     assert rules.scan.ffprobe_executable == "ffprobe"
     assert rules.scan.ffprobe_timeout_seconds == 30
     assert "srt" in rules.scan.subtitle_extensions
