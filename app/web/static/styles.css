@@ -1202,6 +1202,176 @@ textarea:focus-visible {
 
 /* ------------------------------------------------------------ 设置页 */
 
+.settings-tabs {
+  display: flex;
+  gap: 4px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 5px;
+  margin-bottom: 18px;
+  overflow-x: auto;
+  border-radius: 14px;
+  background: var(--surface-3);
+  scrollbar-width: none;
+}
+
+.settings-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.settings-tab {
+  border: 0;
+  border-radius: 10px;
+  padding: 9px 16px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+
+.settings-tab:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+}
+
+.settings-tab.is-active {
+  background: var(--surface);
+  color: var(--primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.settings-tab:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.settings-section {
+  margin-bottom: 16px;
+}
+
+.settings-pane > .settings-section:last-of-type {
+  margin-bottom: 0;
+}
+
+.settings-inline {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.settings-inline .settings-desc {
+  flex: 1 1 320px;
+  margin: 0;
+}
+
+.form-grid {
+  display: grid;
+  gap: 14px 16px;
+  align-items: start;
+}
+
+.form-grid.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.form-grid.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.form-grid.single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.form-grid .field {
+  margin-bottom: 0;
+}
+
+.form-grid textarea {
+  min-height: 112px;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.settings-columns.two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+.settings-columns .settings-section {
+  margin-bottom: 0;
+}
+
+.settings-columns .settings-form {
+  max-width: none;
+}
+
+.settings-pane-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+  padding: 2px 2px 6px;
+}
+
+.path-list {
+  display: grid;
+  gap: 10px;
+}
+
+.path-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.1fr) minmax(0, 1.6fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.path-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.path-label strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.path-label small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.path-value {
+  min-width: 0;
+}
+
+.path-value code {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--surface-3);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.path-status {
+  justify-self: end;
+}
+
 .settings-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1341,15 +1511,48 @@ textarea:focus-visible {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .form-grid.three,
   .config-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
+@media (max-width: 900px) {
+  .settings-columns.two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 640px) {
   .config-grid,
-  .path-grid {
+  .path-grid,
+  .form-grid.two,
+  .form-grid.three {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-tabs {
+    width: 100%;
+  }
+
+  .settings-tab {
+    flex: 1;
+    padding: 8px 6px;
+    font-size: 12.5px;
+    text-align: center;
+  }
+
+  .path-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .path-status {
+    justify-self: start;
+  }
+
+  .settings-pane-actions .btn {
+    flex: 1;
   }
 }
 

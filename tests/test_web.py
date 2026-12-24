@@ -159,6 +159,9 @@ def test_static_ui_and_unauthenticated_access(env):
     assert "/dashboard" in js.text
     assert "/login" in js.text
     assert "normalizeNext" in js.text
+    assert "SETTINGS_TABS" in js.text
+    assert "data-settings-tab" in js.text
+    assert ".settings-tabs" in css.text
     assert ".password-toggle" in css.text
     assert ".icon-eye-off" in css.text
 

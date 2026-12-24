@@ -51,6 +51,13 @@
     ['SUPERSEDED', '已失效'],
   ];
 
+  const SETTINGS_TABS = [
+    ['general', '运行与扫描'],
+    ['recognition', '识别与分类'],
+    ['account', '账号安全'],
+    ['system', '目录与说明'],
+  ];
+
   const ITEM_STATUS_OPTIONS = [
     'ALL',
     'REVIEW_REQUIRED',
@@ -79,6 +86,7 @@
     view: 'overview',
     reviewStatus: 'PENDING',
     itemStatus: 'ALL',
+    settingsTab: 'general',
     detail: null,
     overview: null,
     modalOpen: false,
@@ -331,6 +339,7 @@
       state.view = 'login';
       state.reviewStatus = 'PENDING';
       state.itemStatus = 'ALL';
+      state.settingsTab = 'general';
       window.history.replaceState({ view: 'login' }, '', '/login');
       closeModal();
       showLoginView();
@@ -402,6 +411,10 @@
       const status = (params.get('status') || 'ALL').toUpperCase();
       state.itemStatus = ITEM_STATUS_OPTIONS.includes(status) ? status : 'ALL';
     }
+    if (state.view === 'settings') {
+      const tab = (params.get('tab') || 'general').toLowerCase();
+      state.settingsTab = SETTINGS_TABS.some(([value]) => value === tab) ? tab : 'general';
+    }
   }
 
   function buildUrl(view) {
@@ -411,6 +424,9 @@
     }
     if (view === 'items' && state.itemStatus !== 'ALL') {
       return `${path}?status=${encodeURIComponent(state.itemStatus)}`;
+    }
+    if (view === 'settings' && state.settingsTab !== 'general') {
+      return `${path}?tab=${encodeURIComponent(state.settingsTab)}`;
     }
     return path;
   }
@@ -426,7 +442,7 @@
     if (view === 'overview') setPageHeader('总览', '掌握归档与审核概览');
     if (view === 'reviews') setPageHeader('审核任务', '处理低置信度、冲突或缺失字段的条目');
     if (view === 'items') setPageHeader('媒体条目', '查看所有条目的当前状态');
-    if (view === 'settings') setPageHeader('设置', '运行模式与账号安全');
+    if (view === 'settings') setPageHeader('设置', '运行、识别与账号安全');
   }
 
   function switchView(view, options = {}) {
@@ -947,24 +963,25 @@
     }
   }
 
-  function renderConfigSetting(item) {
+  function renderConfigSetting(item, extraClass) {
     const key = item.key;
     const id = `config-${key}`;
+    const extra = extraClass ? ` ${extraClass}` : '';
     const overrideBadge = item.override ? badge('已覆盖', 'warning') : '';
     const help = item.help ? `<small>${escapeHtml(item.help)}</small>` : '';
     const defaultNote = item.override
       ? `（默认 ${escapeHtml(Array.isArray(item.default) ? item.default.join(', ') : item.default)}）`
       : '';
     if (item.type === 'bool') {
-      return `<label class="config-bool" for="${attr(id)}">
+      return `<label class="config-bool${extra}" for="${attr(id)}">
         <input type="checkbox" id="${attr(id)}" data-config-key="${attr(key)}" data-config-type="bool" ${item.value ? 'checked' : ''}>
         <span><strong>${escapeHtml(item.label)}</strong> ${overrideBadge}<br><small>${escapeHtml(item.help || '')}</small></span>
       </label>`;
     }
     if (item.type === 'list') {
-      return `<label class="field" for="${attr(id)}">
+      return `<label class="field${extra}" for="${attr(id)}">
         <span>${escapeHtml(item.label)} ${overrideBadge}</span>
-        <textarea id="${attr(id)}" rows="4" spellcheck="false" data-config-key="${attr(key)}" data-config-type="list">${escapeHtml((item.value || []).join('\n'))}</textarea>
+        <textarea id="${attr(id)}" rows="5" spellcheck="false" data-config-key="${attr(key)}" data-config-type="list">${escapeHtml((item.value || []).join('\n'))}</textarea>
         <small>${escapeHtml(item.help || '')}${defaultNote ? ` ${escapeHtml(defaultNote)}` : ''}</small>
       </label>`;
     }
@@ -973,7 +990,7 @@
     if (item.max !== undefined) attributes.push(`max="${attr(item.max)}"`);
     if (item.step !== undefined) attributes.push(`step="${attr(item.step)}"`);
     const unit = item.unit ? `<span class="unit">${escapeHtml(item.unit)}</span>` : '';
-    return `<label class="field" for="${attr(id)}">
+    return `<label class="field${extra}" for="${attr(id)}">
       <span>${escapeHtml(item.label)} ${overrideBadge}</span>
       <div class="input-with-unit">
         <input id="${attr(id)}" type="number" inputmode="decimal" ${attributes.join(' ')} value="${attr(item.value)}" data-config-key="${attr(key)}" data-config-type="${attr(item.type)}">
@@ -981,6 +998,20 @@
       </div>
       ${help ? `<small>${escapeHtml(item.help || '')}${defaultNote ? ` ${escapeHtml(defaultNote)}` : ''}</small>` : defaultNote ? `<small>${escapeHtml(defaultNote)}</small>` : ''}
     </label>`;
+  }
+
+  function activateSettingsTab(tab, updateHistory) {
+    if (!SETTINGS_TABS.some(([value]) => value === tab)) tab = 'general';
+    state.settingsTab = tab;
+    $$('[data-settings-tab]').forEach((button) => {
+      const active = button.dataset.settingsTab === tab;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    $$('[data-settings-pane]').forEach((pane) => {
+      pane.hidden = pane.dataset.settingsPane !== tab;
+    });
+    if (updateHistory) updateHistoryForFilter('settings');
   }
 
   async function loadSettings() {
@@ -996,128 +1027,226 @@
       const configItems = Array.isArray(data.config_items) ? data.config_items : [];
       const pathsInfo = Array.isArray(data.paths) ? data.paths : [];
       const rulesInfo = data.rules_info || {};
+      const configMap = {};
+      configItems.forEach((item) => { configMap[item.key] = item; });
+      const field = (key, extraClass) => (configMap[key] ? renderConfigSetting(configMap[key], extraClass) : '');
+      const activeTab = SETTINGS_TABS.some(([value]) => value === state.settingsTab)
+        ? state.settingsTab
+        : 'general';
       const modeBadge = badge(dryRun ? 'Dry Run 演练' : '正式运行', dryRun ? 'info' : 'success');
       const toggleLabel = dryRun ? '切换为正式运行' : '切回 Dry Run 演练';
       const toggleClass = dryRun ? 'btn btn-primary' : 'btn btn-outline';
       const toggleDisabled = dryRun && !writable ? 'disabled' : '';
 
       container.innerHTML = `
-        <div class="settings-grid">
-          <div class="card panel">
-            <div class="section-head">
-              <div>
-                <h2>运行模式</h2>
-                <p class="hint">控制归档引擎是仅演练，还是真实移动/重命名媒体文件。</p>
-              </div>
-              ${modeBadge}
-            </div>
-            <div class="mode-banner">
-              ${dryRun
-                ? '当前为 <strong>Dry Run 演练</strong>：只生成目标路径与 SHA-256 计划，不移动任何文件。'
-                : '当前为 <strong>正式运行</strong>：新分类通过的条目（以及已有 DRY_RUN 条目）会真实归档移动。'}
-            </div>
-            <p class="settings-desc" style="margin-top:12px">
-              ${dryRun
-                ? '切换后会立即唤醒后台扫描线程，已有 DRY_RUN 条目也会在安全检查通过后开始真实归档。建议切换前先备份 appdata 与数据库。'
-                : '如需回到只演练不移动文件的状态，可随时切回 Dry Run；已归档的条目不会被回滚。'}
-            </p>
-            ${!writable ? `<p class="form-error">下载目录当前不可写（${escapeHtml(data.download_path)}），无法切换为正式运行。请确认 .env 的 DOWNLOADS_MODE=rw 且目录已挂载，再重建容器。</p>` : ''}
-            <div class="settings-actions">
-              <button id="toggle-mode-btn" class="${toggleClass}" type="button" ${toggleDisabled}>${escapeHtml(toggleLabel)}</button>
-            </div>
-          </div>
-
-          <div class="card panel">
-            <div class="section-head">
-              <div>
-                <h2>账号与安全</h2>
-                <p class="hint">修改用户名或登录密码后，其他已登录会话会立即失效。</p>
-              </div>
-              ${badge(data.username || state.user || 'admin', 'neutral')}
-            </div>
-
-            <h3 class="subhead">修改用户名</h3>
-            <form id="username-form" class="settings-form" novalidate>
-              <label class="field" for="username-new"><span>新用户名</span>
-                <input id="username-new" autocomplete="username" required placeholder="例如 fishme_admin">
-                <small>${escapeHtml(usernameRule)}</small>
-              </label>
-              <label class="field" for="username-password"><span>当前密码（验证身份）</span>
-                <input id="username-password" type="password" autocomplete="current-password" required>
-              </label>
-              <p id="username-error" class="form-error" role="alert" hidden></p>
-              <div class="settings-actions">
-                <button id="username-submit" class="btn btn-primary" type="submit">更新用户名</button>
-              </div>
-              <p class="form-hint">当前用户名：${escapeHtml(data.username || '')}；修改成功后当前页自动换发新会话，下次登录请使用新用户名。</p>
-            </form>
-
-            <hr class="divider">
-
-            <h3 class="subhead">修改登录密码</h3>
-            <form id="password-form" class="settings-form" novalidate>
-              <label class="field" for="pw-current"><span>当前密码</span>
-                <input id="pw-current" type="password" autocomplete="current-password" required>
-              </label>
-              <label class="field" for="pw-new"><span>新密码</span>
-                <input id="pw-new" type="password" autocomplete="new-password" minlength="${minLength}" required placeholder="至少 ${minLength} 个字符">
-              </label>
-              <label class="field" for="pw-confirm"><span>确认新密码</span>
-                <input id="pw-confirm" type="password" autocomplete="new-password" required>
-              </label>
-              <p id="password-error" class="form-error" role="alert" hidden></p>
-              <div class="settings-actions">
-                <button id="password-submit" class="btn btn-primary" type="submit">更新密码</button>
-              </div>
-              <p class="form-hint">密码使用 PBKDF2 哈希保存在 SQLite 中；修改成功后其他已登录设备会被要求重新登录。</p>
-            </form>
-          </div>
+        <div class="settings-tabs" role="tablist" aria-label="设置分类">
+          ${SETTINGS_TABS.map(
+            ([value, label]) => `<button type="button" role="tab" class="settings-tab ${value === activeTab ? 'is-active' : ''}" data-settings-tab="${value}" aria-selected="${value === activeTab}">${escapeHtml(label)}</button>`,
+          ).join('')}
         </div>
+        <div class="settings-panes">
+          <section class="settings-pane" data-settings-pane="general" ${activeTab === 'general' ? '' : 'hidden'}>
+            <div class="card panel settings-section">
+              <div class="section-head">
+                <div>
+                  <h2>运行模式</h2>
+                  <p class="hint">控制归档引擎是仅演练，还是真实移动/重命名媒体文件。</p>
+                </div>
+                ${modeBadge}
+              </div>
+              <div class="mode-banner">
+                ${dryRun
+                  ? '当前为 <strong>Dry Run 演练</strong>：只生成目标路径与 SHA-256 计划，不移动任何文件。'
+                  : '当前为 <strong>正式运行</strong>：新分类通过的条目（以及已有 DRY_RUN 条目）会真实归档移动。'}
+              </div>
+              <div class="settings-inline">
+                <p class="settings-desc">
+                  ${dryRun
+                    ? '切换后会立即唤醒后台扫描线程，已有 DRY_RUN 条目也会在安全检查通过后开始真实归档。建议切换前先备份 appdata 与数据库。'
+                    : '如需回到只演练不移动文件的状态，可随时切回 Dry Run；已归档的条目不会被回滚。'}
+                </p>
+                <div class="settings-actions" style="margin-top:0">
+                  <button id="toggle-mode-btn" class="${toggleClass}" type="button" ${toggleDisabled}>${escapeHtml(toggleLabel)}</button>
+                </div>
+              </div>
+              ${!writable ? `<p class="form-error">下载目录当前不可写（${escapeHtml(data.download_path)}），无法切换为正式运行。请确认 .env 的 DOWNLOADS_MODE=rw 且目录已挂载，再重建容器。</p>` : ''}
+            </div>
 
-        <div class="card panel" style="margin-top:16px">
-          <div class="section-head">
-            <div>
-              <h2>扫描与识别参数</h2>
-              <p class="hint">保存后写入运行时设置，覆盖 config.yaml / rules.yaml 对应项并唤醒后台线程；重启后仍保留。</p>
+            <div class="card panel settings-section">
+              <div class="section-head">
+                <div>
+                  <h2>扫描调度</h2>
+                  <p class="hint">控制后台轮询周期与文件稳定等待时间，保存后下一周期立即生效。</p>
+                </div>
+              </div>
+              <div class="form-grid two">
+                ${field('scan_interval_seconds')}
+                ${field('scan_stable_seconds')}
+              </div>
             </div>
-            <div class="settings-actions" style="margin-top:0">
-              <button id="runtime-reset-btn" class="btn btn-outline btn-sm" type="button">恢复默认</button>
-              <button id="runtime-save-btn" class="btn btn-primary btn-sm" type="button">保存参数</button>
-            </div>
-          </div>
-          <p id="runtime-error" class="form-error" role="alert" hidden></p>
-          <div id="runtime-settings-form" class="config-grid">
-            ${configItems.map(renderConfigSetting).join('')}
-          </div>
-        </div>
 
-        <div class="card panel" style="margin-top:16px">
-          <div class="section-head">
-            <div>
-              <h2>目录与完整识别规则</h2>
-              <p class="hint">容器挂载路径与 rules.yaml 高级规则不在 WebUI 中直接改写。</p>
+            <div class="card panel settings-section">
+              <div class="section-head">
+                <div>
+                  <h2>探测与过滤</h2>
+                  <p class="hint">视频流探测超时以及隐藏文件/目录的过滤策略。</p>
+                </div>
+              </div>
+              <div class="form-grid two">
+                ${field('ffprobe_timeout_seconds')}
+                ${field('ignore_hidden')}
+              </div>
             </div>
-          </div>
-          <div class="path-grid">
-            ${pathsInfo
-              .map(
-                (entry) => `<div class="kv">
-                  <dt>${escapeHtml(entry.label || '')}</dt>
-                  <dd><code>${escapeHtml(entry.container || '')}</code> ${badge(entry.writable ? '可写' : '只读', entry.writable ? 'success' : 'warning')}
-                    <br><small>宿主机路径由 .env 的 <code>${escapeHtml(entry.env_var || '')}</code> 控制，修改后需重建容器。</small></dd>
-                </div>`,
-              )
-              .join('')}
-          </div>
-          <div class="review-reason" style="margin-top:12px">
-            <strong>识别规则说明：</strong>${escapeHtml(rulesInfo.note || '')}<br>
-            容器内：<code>${escapeHtml(rulesInfo.container_file || '/app/config/rules.yaml')}</code><br>
-            宿主机：<code>${escapeHtml(rulesInfo.host_file || '')}</code>
-          </div>
+
+            <p class="form-error runtime-error" role="alert" hidden></p>
+            <div class="settings-pane-actions">
+              <button class="btn btn-outline btn-sm" type="button" data-runtime-reset>恢复默认</button>
+              <button class="btn btn-primary btn-sm" type="button" data-runtime-save>保存参数</button>
+            </div>
+          </section>
+
+          <section class="settings-pane" data-settings-pane="recognition" ${activeTab === 'recognition' ? '' : 'hidden'}>
+            <div class="card panel settings-section">
+              <div class="section-head">
+                <div>
+                  <h2>分类决策</h2>
+                  <p class="hint">控制自动归档阈值以及 JAV / CAT3 类型识别开关。</p>
+                </div>
+              </div>
+              <div class="form-grid three">
+                ${field('auto_archive_threshold')}
+                ${field('jav_enabled')}
+                ${field('cat3_enabled')}
+              </div>
+            </div>
+
+            <div class="card panel settings-section">
+              <div class="section-head">
+                <div>
+                  <h2>识别与过滤列表</h2>
+                  <p class="hint">每行一项或逗号分隔；保存后下一次扫描/分析立即使用新规则。</p>
+                </div>
+              </div>
+              <div class="form-grid two">
+                ${field('video_extensions')}
+                ${field('ignore_extensions')}
+              </div>
+              <div class="form-grid single" style="margin-top:14px">
+                ${field('cat3_release_tags')}
+              </div>
+            </div>
+
+            <p class="form-error runtime-error" role="alert" hidden></p>
+            <div class="settings-pane-actions">
+              <button class="btn btn-outline btn-sm" type="button" data-runtime-reset>恢复默认</button>
+              <button class="btn btn-primary btn-sm" type="button" data-runtime-save>保存参数</button>
+            </div>
+          </section>
+
+          <section class="settings-pane" data-settings-pane="account" ${activeTab === 'account' ? '' : 'hidden'}>
+            <div class="settings-columns two">
+              <div class="card panel settings-section">
+                <div class="section-head">
+                  <div>
+                    <h2>修改用户名</h2>
+                    <p class="hint">旧用户名立即失效，其他已登录会话需重新登录。</p>
+                  </div>
+                  ${badge(data.username || state.user || 'admin', 'neutral')}
+                </div>
+                <form id="username-form" class="settings-form" novalidate>
+                  <label class="field" for="username-new"><span>新用户名</span>
+                    <input id="username-new" autocomplete="username" required placeholder="例如 fishme_admin">
+                    <small>${escapeHtml(usernameRule)}</small>
+                  </label>
+                  <label class="field" for="username-password"><span>当前密码（验证身份）</span>
+                    <input id="username-password" type="password" autocomplete="current-password" required>
+                  </label>
+                  <p id="username-error" class="form-error" role="alert" hidden></p>
+                  <div class="settings-actions">
+                    <button id="username-submit" class="btn btn-primary" type="submit">更新用户名</button>
+                  </div>
+                  <p class="form-hint">当前用户名：${escapeHtml(data.username || '')}；修改成功后当前页自动换发新会话，下次登录请使用新用户名。</p>
+                </form>
+              </div>
+
+              <div class="card panel settings-section">
+                <div class="section-head">
+                  <div>
+                    <h2>修改登录密码</h2>
+                    <p class="hint">校验当前密码，至少 ${minLength} 位；成功后其他会话失效。</p>
+                  </div>
+                  ${badge(data.username || state.user || 'admin', 'neutral')}
+                </div>
+                <form id="password-form" class="settings-form" novalidate>
+                  <label class="field" for="pw-current"><span>当前密码</span>
+                    <input id="pw-current" type="password" autocomplete="current-password" required>
+                  </label>
+                  <label class="field" for="pw-new"><span>新密码</span>
+                    <input id="pw-new" type="password" autocomplete="new-password" minlength="${minLength}" required placeholder="至少 ${minLength} 个字符">
+                  </label>
+                  <label class="field" for="pw-confirm"><span>确认新密码</span>
+                    <input id="pw-confirm" type="password" autocomplete="new-password" required>
+                  </label>
+                  <p id="password-error" class="form-error" role="alert" hidden></p>
+                  <div class="settings-actions">
+                    <button id="password-submit" class="btn btn-primary" type="submit">更新密码</button>
+                  </div>
+                  <p class="form-hint">密码使用 PBKDF2 哈希保存在 SQLite 中；修改成功后其他已登录设备会被要求重新登录。</p>
+                </form>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-pane" data-settings-pane="system" ${activeTab === 'system' ? '' : 'hidden'}>
+            <div class="card panel settings-section">
+              <div class="section-head">
+                <div>
+                  <h2>目录（只读）</h2>
+                  <p class="hint">以下为容器内挂载路径；宿主机路径由 .env 控制，修改后需重建容器。</p>
+                </div>
+              </div>
+              <div class="path-list">
+                ${pathsInfo
+                  .map(
+                    (entry) => `<div class="path-row">
+                      <div class="path-label"><strong>${escapeHtml(entry.label || '')}</strong><small>${escapeHtml(entry.env_var || '')}</small></div>
+                      <div class="path-value"><code>${escapeHtml(entry.container || '')}</code></div>
+                      <div class="path-status">${badge(entry.writable ? '可写' : '只读', entry.writable ? 'success' : 'warning')}</div>
+                    </div>`,
+                  )
+                  .join('')}
+              </div>
+            </div>
+
+            <div class="card panel settings-section">
+              <div class="section-head">
+                <div>
+                  <h2>高级识别规则边界</h2>
+                  <p class="hint">常用列表可在「识别与分类」热更新；高级规则维护在 rules.yaml 中。</p>
+                </div>
+              </div>
+              <div class="review-reason">${escapeHtml(rulesInfo.note || '')}</div>
+              <div class="path-list" style="margin-top:12px">
+                <div class="path-row">
+                  <div class="path-label"><strong>容器内规则文件</strong><small>只读挂载</small></div>
+                  <div class="path-value"><code>${escapeHtml(rulesInfo.container_file || '/app/config/rules.yaml')}</code></div>
+                  <div class="path-status">${badge('重启生效', 'neutral')}</div>
+                </div>
+                <div class="path-row">
+                  <div class="path-label"><strong>宿主机规则文件</strong><small>appdata</small></div>
+                  <div class="path-value"><code>${escapeHtml(rulesInfo.host_file || '')}</code></div>
+                  <div class="path-status">${badge('高级规则', 'warning')}</div>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
       `;
 
       enhancePasswordInputs(container);
+      $$('[data-settings-tab]', container).forEach((button) => {
+        button.addEventListener('click', () => activateSettingsTab(button.dataset.settingsTab, true));
+      });
 
       const toggleButton = byId('toggle-mode-btn');
       if (toggleButton) {
@@ -1145,14 +1274,31 @@
         });
       }
 
-      const runtimeSave = byId('runtime-save-btn');
-      if (runtimeSave) {
-        runtimeSave.addEventListener('click', async () => {
-          const error = byId('runtime-error');
-          error.hidden = true;
+      const runtimeSaveButtons = $$('[data-runtime-save]', container);
+      const runtimeResetButtons = $$('[data-runtime-reset]', container);
+      const runtimeErrorNodes = $$('.runtime-error', container);
+      const setRuntimeError = (message) => {
+        runtimeErrorNodes.forEach((node) => {
+          node.textContent = message || '';
+          node.hidden = !message;
+        });
+      };
+      const setRuntimeBusy = (busy) => {
+        runtimeSaveButtons.forEach((button) => {
+          button.disabled = busy;
+          button.textContent = busy ? '保存中…' : '保存参数';
+        });
+        runtimeResetButtons.forEach((button) => {
+          button.disabled = busy;
+        });
+      };
+
+      runtimeSaveButtons.forEach((button) => {
+        button.addEventListener('click', async () => {
+          setRuntimeError('');
           const values = {};
           try {
-            $$('[data-config-key]', byId('runtime-settings-form')).forEach((input) => {
+            $$('[data-config-key]', container).forEach((input) => {
               const key = input.dataset.configKey;
               const type = input.dataset.configType;
               if (type === 'bool') {
@@ -1177,43 +1323,36 @@
               }
             });
           } catch (err) {
-            error.textContent = err.message;
-            error.hidden = false;
+            setRuntimeError(err.message);
             return;
           }
-          runtimeSave.disabled = true;
-          runtimeSave.textContent = '保存中…';
+          setRuntimeBusy(true);
           try {
             await api('/api/settings/runtime', { method: 'POST', body: { settings: values } });
             toast('扫描与识别参数已保存，后台将在下一周期生效', 'success');
             await refreshOverviewQuiet();
             await loadSettings();
           } catch (err) {
-            if (err.status !== 401) {
-              error.textContent = err.message || '保存失败';
-              error.hidden = false;
-            }
-            runtimeSave.disabled = false;
-            runtimeSave.textContent = '保存参数';
+            if (err.status !== 401) setRuntimeError(err.message || '保存失败');
+            setRuntimeBusy(false);
           }
         });
-      }
+      });
 
-      const runtimeReset = byId('runtime-reset-btn');
-      if (runtimeReset) {
-        runtimeReset.addEventListener('click', async () => {
+      runtimeResetButtons.forEach((button) => {
+        button.addEventListener('click', async () => {
           if (!window.confirm('确认恢复所有扫描与识别参数为配置文件默认值？')) return;
-          runtimeReset.disabled = true;
+          runtimeResetButtons.forEach((item) => { item.disabled = true; });
           try {
             await api('/api/settings/runtime/reset', { method: 'POST' });
             toast('已恢复默认运行参数', 'success');
             await loadSettings();
           } catch (err) {
             if (err.status !== 401) toast(err.message || '恢复失败', 'error');
-            runtimeReset.disabled = false;
+            runtimeResetButtons.forEach((item) => { item.disabled = false; });
           }
         });
-      }
+      });
 
       const usernameForm = byId('username-form');
       if (usernameForm) {
