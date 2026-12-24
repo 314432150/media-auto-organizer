@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -488,12 +488,14 @@ def create_app(
         }
 
     @app.get("/")
-    def index() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+    def root_redirect() -> RedirectResponse:
+        return RedirectResponse(url="/dashboard", status_code=307)
 
+    @app.get("/dashboard")
     @app.get("/reviews")
     @app.get("/items")
     @app.get("/settings")
+    @app.get("/login")
     def spa_view() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 

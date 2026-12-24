@@ -122,7 +122,11 @@ def test_static_ui_and_unauthenticated_access(env):
     app = _make_app(env)
     client = TestClient(app)
 
-    index = client.get("/")
+    redirect = client.get("/", follow_redirects=False)
+    assert redirect.status_code == 307
+    assert redirect.headers["location"] == "/dashboard"
+
+    index = client.get("/dashboard")
     assert index.status_code == 200
     html = index.text
     assert "Media Auto Organizer" in html
@@ -130,7 +134,7 @@ def test_static_ui_and_unauthenticated_access(env):
     assert "/static/app.js" in html
     assert "/static/styles.css" in html
 
-    for route in ("/reviews", "/items", "/settings"):
+    for route in ("/reviews", "/items", "/settings", "/login"):
         page = client.get(route)
         assert page.status_code == 200
         assert "Media Auto Organizer" in page.text
@@ -152,6 +156,9 @@ def test_static_ui_and_unauthenticated_access(env):
     assert "pushState" in js.text
     assert "popstate" in js.text
     assert "buildUrl" in js.text
+    assert "/dashboard" in js.text
+    assert "/login" in js.text
+    assert "normalizeNext" in js.text
     assert ".password-toggle" in css.text
     assert ".icon-eye-off" in css.text
 

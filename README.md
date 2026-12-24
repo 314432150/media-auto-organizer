@@ -24,7 +24,7 @@
   - `review approve <任务ID>`：重新校验源签名（源内容变化则拒绝确认并重置为 `STABILIZING`）→ 条目转 `CLASSIFIED` → 调用归档引擎做冲突/去重/安全移动（遵循 `general.dry_run`），人工确认不会绕过任何安全校验。
   - `review reject <任务ID>`：标记任务为 `REJECTED`，条目不归档；可附带 `--reason`。
 - **Docker 部署（Phase 5）**：`Dockerfile`（Python 3.12 + ffmpeg/ffprobe，非 root `1000:1001`）、`DEPLOY.md` 部署指南、宿主 `compose/media-organizer/docker-compose.yml`（仅发布 WebUI 端口、无 privileged、只读根文件系统、`read_only` 挂载配置、`restart: unless-stopped`、`init: true`；下载目录挂载模式由 `DOWNLOADS_MODE` 控制，WebUI 切换正式运行需 `rw`）。常驻进程写入持久化滚动日志 `logs/organizer.log`，支持 SIGTERM 优雅退出，重启后自动恢复 `ARCHIVING` 条目。
-- **Web 审核界面（Phase 6）**：FastAPI + 原生响应式前端（桌面侧栏 / 移动端底部导航与底部抽屉、浅色/深色主题、无外部 CDN）。包含基础登录认证（`WEBUI_USERNAME` / `WEBUI_PASSWORD` 首次初始化，密码 PBKDF2 哈希持久化于 SQLite；HMAC 签名 HTTP-only Cookie 会话带用户名与会话版本号；登录与设置页密码输入框支持「小眼睛」切换明文/隐藏）、总览统计、审核任务列表/详情/编辑/通过/拒绝、媒体条目按状态筛选；**设置页支持修改用户名、修改登录密码（旧会话全部失效）与 Dry Run / 正式运行切换**（运行时设置持久化于 SQLite，覆盖 `general.dry_run`，立即唤醒后台线程；切换正式运行要求下载目录可写）。容器内由 `python -m app.web` 同时启动 Web 与后台扫描/归档线程，人工确认仍走全部安全检查。前端支持真实路径路由：`/`、`/reviews`、`/items`、`/settings`（筛选参数写入查询串，支持刷新直达与浏览器前进/后退）。
+- **Web 审核界面（Phase 6）**：FastAPI + 原生响应式前端（桌面侧栏 / 移动端底部导航与底部抽屉、浅色/深色主题、无外部 CDN）。包含基础登录认证（`WEBUI_USERNAME` / `WEBUI_PASSWORD` 首次初始化，密码 PBKDF2 哈希持久化于 SQLite；HMAC 签名 HTTP-only Cookie 会话带用户名与会话版本号；登录与设置页密码输入框支持「小眼睛」切换明文/隐藏）、总览统计、审核任务列表/详情/编辑/通过/拒绝、媒体条目按状态筛选；**设置页支持修改用户名、修改登录密码（旧会话全部失效）与 Dry Run / 正式运行切换**（运行时设置持久化于 SQLite，覆盖 `general.dry_run`，立即唤醒后台线程；切换正式运行要求下载目录可写）。容器内由 `python -m app.web` 同时启动 Web 与后台扫描/归档线程，人工确认仍走全部安全检查。前端支持真实路径路由：`/dashboard`（总览，访问 `/` 会重定向到 `/dashboard`）、`/reviews`、`/items`、`/settings`、`/login`（未登录访问受保护页面会跳到 `/login?next=...`，登录后返回原页面；已登录访问 `/login` 自动回总览）；筛选参数写入查询串，支持刷新直达与浏览器前进/后退。
 
 ## CAT3 命名规则
 

@@ -126,7 +126,7 @@ docker compose logs -f --tail=100
 
 ## 5. Web 审核界面
 
-- 访问地址：`http://<NAS_IP>:8080`（端口由 `.env` 的 `WEBUI_HOST_PORT` 控制；本机当前部署为 `8090`）。
+- 访问地址：`http://<NAS_IP>:8080`（端口由 `.env` 的 `WEBUI_HOST_PORT` 控制；本机当前部署为 `8090`）。页面路由：`/dashboard`（总览，`/` 自动 307 重定向到 `/dashboard`）、`/reviews`、`/items`、`/settings`、`/login`；未登录访问受保护页面会跳至 `/login?next=...`，登录后回原页面；已登录访问 `/login` 自动回总览。
 - 初始凭据：`.env` 的 `WEBUI_USERNAME` / `WEBUI_PASSWORD`，仅在首次启动（`web_auth` 表为空）时初始化数据库凭据；之后修改 `.env` 不会覆盖已有用户名或密码，请登录后在 WebUI「设置」中修改。
 - 认证方式：密码以 PBKDF2-HMAC-SHA256（120000 次迭代 + 随机盐）保存于 SQLite `web_auth`；登录后签发带用户名与会话版本号的 HMAC 签名 HTTP-only Cookie（`SameSite=Lax`，默认 12 小时）。修改用户名或密码都会递增会话版本，所有旧会话（包括其他设备）立即失效，当前页面自动换发新 Cookie。所有 `/api/*`（除登录/健康检查）均要求登录。
 - 功能：

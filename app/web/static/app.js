@@ -66,11 +66,13 @@
   ];
 
   const VIEW_PATHS = {
-    overview: '/',
+    overview: '/dashboard',
     reviews: '/reviews',
     items: '/items',
     settings: '/settings',
   };
+
+  const PROTECTED_PATHS = ['/dashboard', '/reviews', '/items', '/settings'];
 
   const state = {
     user: null,
@@ -211,11 +213,27 @@
 
   function handleUnauthorized() {
     state.user = null;
+    showLoginWithNext('会话已过期，请重新登录');
+  }
+
+  function showLoginWithNext(message) {
+    const currentPath = normalizePath(window.location.pathname);
+    let next = null;
+    if (currentPath === '/login') {
+      next = normalizeNext(new URLSearchParams(window.location.search).get('next'));
+    } else if (currentPath !== '/') {
+      next = normalizeNext(window.location.pathname + window.location.search);
+    }
+    const target = next ? `/login?next=${encodeURIComponent(next)}` : '/login';
+    window.history.replaceState({ view: 'login' }, '', target);
+    state.view = 'login';
     closeModal();
     showLoginView();
-    const error = byId('login-error');
-    error.textContent = '会话已过期，请重新登录';
-    error.hidden = false;
+    if (message) {
+      const error = byId('login-error');
+      error.textContent = message;
+      error.hidden = false;
+    }
   }
 
   function showLoginView() {
@@ -276,6 +294,10 @@
         state.user = result.username;
         byId('login-password').value = '';
         resetPasswordVisibility(byId('login-form'));
+        const nextParam = new URLSearchParams(window.location.search).get('next');
+        const target = normalizeNext(nextParam) || '/dashboard';
+        window.history.replaceState({ view: 'post-login' }, '', target);
+        readRouteIntoState();
         showAppView();
         applyView(state.view);
         await refreshOverviewQuiet();
@@ -306,20 +328,36 @@
         // 忽略登出网络错误，直接回到登录页
       }
       state.user = null;
-      state.view = 'overview';
+      state.view = 'login';
       state.reviewStatus = 'PENDING';
       state.itemStatus = 'ALL';
-      window.history.replaceState({ view: 'overview' }, '', '/');
+      window.history.replaceState({ view: 'login' }, '', '/login');
       closeModal();
       showLoginView();
       toast('已退出登录');
     });
     window.addEventListener('popstate', () => {
       readRouteIntoState();
+      if (state.view === 'login') {
+        if (state.user) {
+          const next = normalizeNext(new URLSearchParams(window.location.search).get('next')) || '/dashboard';
+          window.history.replaceState({ view: 'route' }, '', next);
+          readRouteIntoState();
+          closeModal();
+          applyView(state.view);
+          loadCurrentView();
+        } else {
+          closeModal();
+          showLoginView();
+        }
+        return;
+      }
       if (state.user) {
         closeModal();
         applyView(state.view);
         loadCurrentView();
+      } else {
+        showLoginWithNext(null);
       }
     });
     document.addEventListener('keydown', (event) => {
@@ -327,10 +365,29 @@
     });
   }
 
+  function normalizePath(pathname) {
+    return String(pathname || '/').replace(/\/+$/, '') || '/';
+  }
+
+  function normalizeNext(raw) {
+    if (!raw || typeof raw !== 'string') return null;
+    if (!raw.startsWith('/') || raw.startsWith('//')) return null;
+    try {
+      const url = new URL(raw, window.location.origin);
+      if (url.origin !== window.location.origin) return null;
+      const path = normalizePath(url.pathname);
+      if (!PROTECTED_PATHS.includes(path)) return null;
+      return path + url.search;
+    } catch (err) {
+      return null;
+    }
+  }
+
   function readRouteIntoState() {
-    const path = window.location.pathname.replace(/\/+$/, '') || '/';
+    const path = normalizePath(window.location.pathname);
     const params = new URLSearchParams(window.location.search);
-    if (path === '/reviews') state.view = 'reviews';
+    if (path === '/login') state.view = 'login';
+    else if (path === '/reviews') state.view = 'reviews';
     else if (path === '/items') state.view = 'items';
     else if (path === '/settings') state.view = 'settings';
     else state.view = 'overview';
@@ -1105,12 +1162,17 @@
     try {
       const me = await api('/api/me');
       state.user = me.username;
+      if (state.view === 'login') {
+        const next = normalizeNext(new URLSearchParams(window.location.search).get('next')) || '/dashboard';
+        window.history.replaceState({ view: 'route' }, '', next);
+        readRouteIntoState();
+      }
       showAppView();
       applyView(state.view);
       await refreshOverviewQuiet();
       await loadCurrentView();
     } catch (err) {
-      showLoginView();
+      showLoginWithNext(null);
     }
   }
 
