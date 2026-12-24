@@ -2,7 +2,7 @@
 
 部署在 fnOS NAS（Docker Compose）上的媒体自动归档系统：扫描统一下载目录，识别 CAT3 与 JAV 视频并清洗文件名，归档到 Jellyfin 对应的媒体库。
 
-当前进度：**Phase 1（基础识别）、Phase 2（扫描 / 稳定性检测 / FFprobe / 目录分析 / SQLite 状态记录）与 Phase 3（归档引擎）已完成**。Phase 4+（CLI 人工审核、Docker 部署等）尚未实现。详细规范见 `AGENTS.md`。
+当前进度：**Phase 1（基础识别）、Phase 2（扫描 / 稳定性检测 / FFprobe / 目录分析 / SQLite 状态记录）、Phase 3（归档引擎）与 Phase 4（人工审核 CLI 与安全归档）已完成**。Phase 5（Docker 部署）等尚未实现。详细规范见 `AGENTS.md`。
 
 ## 已实现能力
 
@@ -18,6 +18,11 @@
   - 安全移动：同盘 hardlink+unlink（不支持时检查后 rename），绝不覆盖；跨盘复制到隐藏临时文件 → SHA-256 校验 → 改名 → 删除源文件，校验失败保留源文件。
   - 崩溃恢复：`ARCHIVING` 状态在下次运行时按 `media_files` 记录逐文件校验/续传；目标哈希不一致等异常记录为 `FAILED`。
   - 冲突（目标目录已存在、目标文件已存在等）进入 `REVIEW_REQUIRED` 并生成审核任务；内容重复（SHA-256 与已归档主视频相同）进入 `DUPLICATE` 并保留源文件。
+- **人工审核（Phase 4）**：
+  - `review list` / `review show <任务ID>`：查看待审核任务、条目字段、源文件与最近日志。
+  - `review edit <任务ID>`：修改媒体类型（`--type`）、中文片名、英文片名、年份、JAV 番号或直接指定目标名称（`--name`）；修改后自动重算标准名称并更新审核建议。
+  - `review approve <任务ID>`：重新校验源签名（源内容变化则拒绝确认并重置为 `STABILIZING`）→ 条目转 `CLASSIFIED` → 调用归档引擎做冲突/去重/安全移动（遵循 `general.dry_run`），人工确认不会绕过任何安全校验。
+  - `review reject <任务ID>`：标记任务为 `REJECTED`，条目不归档；可附带 `--reason`。
 
 ## CAT3 命名规则
 
@@ -57,13 +62,14 @@ DISCOVERED -> STABILIZING -> READY -> ANALYZING -> CLASSIFIED -> ARCHIVING -> AR
 │   ├── config.yaml          # 主配置（general.dry_run 默认 true）
 │   └── rules.yaml           # 识别规则、扫描忽略项、ffprobe、命名模板
 ├── app/
-│   ├── cli.py               # python -m app.cli analyze|scan|archive
+│   ├── cli.py               # python -m app.cli analyze|scan|archive|review
 │   ├── main.py              # python -m app.main 常驻定时扫描 + 归档
 │   ├── config.py / models.py
 │   ├── recognizers/{jav,cat3,classifier}.py
 │   ├── scanner/{signature,scanner}.py
 │   ├── analyzer/{ffprobe,analyzer}.py
 │   ├── archive/{mover,engine}.py
+│   ├── review.py            # Phase 4 人工审核业务
 │   ├── database/{schema,repository}.py
 │   └── utils/{text,files}.py
 └── tests/
@@ -72,6 +78,7 @@ DISCOVERED -> STABILIZING -> READY -> ANALYZING -> CLASSIFIED -> ARCHIVING -> AR
     ├── test_ffprobe.py / test_analyzer.py / test_database.py
     ├── test_scanner.py / test_cli_scan.py / test_ignore_rules.py
     ├── test_mover.py / test_archive.py
+    ├── test_review.py
 ```
 
 ## 本地运行
@@ -97,10 +104,30 @@ python3 -m venv .venv
 # 归档一次（由 general.dry_run 决定演练还是正式移动）
 .venv/bin/python -m app.cli archive --config config/config.yaml --rules config/rules.yaml
 
+# 人工审核（任务 ID 来自 review list）
+.venv/bin/python -m app.cli review list
+.venv/bin/python -m app.cli review show 1
+.venv/bin/python -m app.cli review edit 1 --year 2006          # 或 --type/--chinese-title/--english-title/--code/--name
+.venv/bin/python -m app.cli review approve 1                   # Dry Run 下只演练；dry_run=false 时安全归档
+.venv/bin/python -m app.cli review reject 1 --reason "不需要"
+
 # 常驻定时扫描 + 归档（按 scan.interval_seconds 循环；--no-archive 只扫描）
 .venv/bin/python -m app.main --config config/config.yaml --rules config/rules.yaml
 # 仅运行若干轮后退出（便于调试）
 .venv/bin/python -m app.main --config config/config.yaml --rules config/rules.yaml --cycles 2
 ```
 
-说明：默认 `config.yaml` 中路径是容器内路径（`/downloads`、`/app/data/...`），本机调试时请复制一份配置并改为本地绝对路径；`analyze` / `scan` / `archive` 均支持 `--json`。正式归档前请先确认 `general.dry_run` 已设为 `false`，并建议先用 Dry Run 检查结果。
+说明：默认 `config.yaml` 中路径是容器内路径（`/downloads`、`/app/data/...`），本机调试时请复制一份配置并改为本地绝对路径；`analyze` / `scan` / `archive` / `review` 均支持 `--json`。正式归档前请先确认 `general.dry_run` 已设为 `false`，并建议先用 Dry Run 检查结果。
+
+## Docker 目录规划（Phase 5 部署使用）
+
+```text
+/vol1/1000/docker/
+├── compose/media-organizer/
+│   ├── .env                  # COMPOSE_PROJECT_NAME / TZ
+│   └── docker-compose.yml    # 编排文件（Phase 5 创建）
+└── appdata/media-organizer/
+    ├── config/{config.yaml, rules.yaml}   # 持久化配置
+    ├── data/                              # organizer.sqlite3
+    └── logs/                              # 运行日志
+```

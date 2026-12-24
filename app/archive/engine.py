@@ -100,6 +100,24 @@ class ArchiveEngine:
             self._process_item(item, now_iso, summary)
         return summary
 
+    def archive_item(self, item_id: int) -> ArchiveSummary:
+        """只处理指定条目的归档/Dry Run（用于人工审核通过后的安全归档）。"""
+
+        now_iso = _to_iso(float(self._clock()))
+        summary = ArchiveSummary(dry_run=self._config.general.dry_run)
+        item = self._db.get_item(item_id)
+        if item is None:
+            return summary
+        allowed = (
+            {ItemStatus.CLASSIFIED}
+            if self._config.general.dry_run
+            else {ItemStatus.CLASSIFIED, ItemStatus.DRY_RUN}
+        )
+        if ItemStatus(item["status"]) not in allowed:
+            return summary
+        self._process_item(item, now_iso, summary)
+        return summary
+
     # ------------------------------------------------------------ 单条处理
 
     def _process_item(

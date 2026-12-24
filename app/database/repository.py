@@ -554,3 +554,116 @@ class Database:
 
     def list_media_files_with_item(self, item_id: int) -> list[dict]:
         return self.list_media_files(item_id)
+
+    # ------------------------------------------------------------ 人工审核
+
+    def get_review_task(self, task_id: int) -> Optional[dict]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM review_tasks WHERE id = ?", (task_id,)
+            ).fetchone()
+            return dict(row) if row is not None else None
+
+    def list_review_tasks_with_items(
+        self, status: Optional[str] = None
+    ) -> list[dict]:
+        query = """
+            SELECT rt.*,
+                   mi.source_path AS item_source_path,
+                   mi.status AS item_status,
+                   mi.media_type AS item_media_type,
+                   mi.cleaned_title AS item_cleaned_title,
+                   mi.original_name AS item_original_name,
+                   mi.confidence AS item_confidence,
+                   mi.error_message AS item_error_message
+            FROM review_tasks rt
+            JOIN media_items mi ON mi.id = rt.media_item_id
+        """
+        params: list[object] = []
+        if status is not None:
+            query += " WHERE rt.status = ?"
+            params.append(status)
+        query += " ORDER BY rt.id"
+        with self._connect() as conn:
+            rows = conn.execute(query, params).fetchall()
+            return [dict(row) for row in rows]
+
+    def resolve_review_task(
+        self, task_id: int, status: str, now_iso: str
+    ) -> bool:
+        """把一个 PENDING 审核任务置为 APPROVED/REJECTED/SUPERSEDED。"""
+
+        if status not in ("APPROVED", "REJECTED", "SUPERSEDED"):
+            raise ValueError(f"非法审核任务状态: {status}")
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE review_tasks
+                SET status = ?, resolved_at = ?
+                WHERE id = ? AND status = 'PENDING'
+                """,
+                (status, now_iso, task_id),
+            )
+            return cursor.rowcount > 0
+
+    def update_review_fields(
+        self,
+        item_id: int,
+        *,
+        media_type: Optional[str],
+        chinese_title: Optional[str],
+        english_title: Optional[str],
+        year: Optional[int],
+        media_code: Optional[str],
+        cleaned_title: Optional[str],
+        now_iso: str,
+        log_result: Optional[str] = None,
+    ) -> None:
+        """人工修改识别字段与目标名称，并同步待审核任务的建议值。"""
+
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM media_items WHERE id = ?", (item_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"media_item 不存在: {item_id}")
+            conn.execute(
+                """
+                UPDATE media_items SET
+                    media_type = ?, chinese_title = ?, english_title = ?,
+                    year = ?, media_code = ?, cleaned_title = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    media_type,
+                    chinese_title,
+                    english_title,
+                    year,
+                    media_code,
+                    cleaned_title,
+                    now_iso,
+                    item_id,
+                ),
+            )
+            conn.execute(
+                """
+                UPDATE review_tasks SET suggested_type = ?, suggested_title = ?
+                WHERE media_item_id = ? AND status = 'PENDING'
+                """,
+                (media_type, cleaned_title, item_id),
+            )
+            self._log(
+                conn,
+                item_id,
+                "REVIEW_EDIT",
+                now_iso,
+                source_path=row["source_path"],
+                result=log_result,
+            )
+
+    def set_item_error_message(self, item_id: int, message: str, now_iso: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE media_items SET error_message = ?, updated_at = ? WHERE id = ?",
+                (message, now_iso, item_id),
+            )
