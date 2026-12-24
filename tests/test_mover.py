@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import errno
+import os
+from pathlib import Path
+
 import pytest
 
 from app.archive import mover
@@ -85,6 +89,36 @@ def test_cross_device_verify_failure_keeps_source(tmp_path, monkeypatch):
 
     assert source.exists()
     assert not target.exists()
+    assert not list(target.parent.glob(".tmp-archive-*"))
+
+
+def test_same_device_exdev_falls_back_to_copy_verify_delete(tmp_path, monkeypatch):
+    """Docker bind mount 可能 st_dev 相同但跨挂载点：link/rename 返回 EXDEV 时回退复制移动。"""
+    real_link = os.link
+    real_rename = os.rename
+
+    def cross_dir_exdev(real_func):
+        def wrapper(src, dst, *args, **kwargs):
+            if Path(src).parent != Path(dst).parent:
+                raise OSError(errno.EXDEV, "Invalid cross-device link")
+            return real_func(src, dst, *args, **kwargs)
+
+        return wrapper
+
+    monkeypatch.setattr(mover.os, "link", cross_dir_exdev(real_link))
+    monkeypatch.setattr(mover.os, "rename", cross_dir_exdev(real_rename))
+
+    source = tmp_path / "downloads" / "苹果未删节版" / "[苹果].avi"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"fake-avi-content")
+    expected = sha256_file(source)
+    target = tmp_path / "CAT3" / "苹果 (2007)" / "苹果 (2007).avi"
+
+    safe_move_file(source, target)
+
+    assert not source.exists()
+    assert target.read_bytes() == b"fake-avi-content"
+    assert sha256_file(target) == expected
     assert not list(target.parent.glob(".tmp-archive-*"))
 
 

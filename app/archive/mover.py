@@ -28,6 +28,10 @@ class TargetExistsError(MoveError):
     """目标已存在；绝不覆盖。"""
 
 
+class _CrossDeviceLinkError(Exception):
+    """同一 st_dev 但跨 bind mount / 挂载点，link/rename 返回 EXDEV。"""
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
@@ -48,12 +52,22 @@ def _move_no_overwrite(source: Path, target: Path) -> None:
     except FileExistsError as exc:
         raise TargetExistsError(f"目标已存在，拒绝覆盖: {target}") from exc
     except OSError as exc:
+        if exc.errno == errno.EXDEV:
+            if target.exists():
+                raise TargetExistsError(f"目标已存在，拒绝覆盖: {target}") from exc
+            raise _CrossDeviceLinkError(str(exc)) from exc
         if exc.errno in _FALLBACK_ERRNOS:
             if target.exists():
                 raise TargetExistsError(f"目标已存在，拒绝覆盖: {target}") from exc
             try:
                 os.rename(source, target)
+            except FileExistsError as rename_exc:
+                raise TargetExistsError(f"目标已存在，拒绝覆盖: {target}") from rename_exc
             except OSError as rename_exc:
+                if rename_exc.errno == errno.EXDEV:
+                    if target.exists():
+                        raise TargetExistsError(f"目标已存在，拒绝覆盖: {target}") from rename_exc
+                    raise _CrossDeviceLinkError(str(rename_exc)) from rename_exc
                 raise MoveError(f"移动失败: {source} -> {target}: {rename_exc}") from rename_exc
             return
         raise MoveError(f"移动失败: {source} -> {target}: {exc}") from exc
@@ -106,7 +120,10 @@ def _copy_then_delete(source: Path, target: Path) -> None:
 
         if target.exists():
             raise TargetExistsError(f"目标已存在，拒绝覆盖: {target}")
-        _move_no_overwrite(temp, target)
+        try:
+            _move_no_overwrite(temp, target)
+        except _CrossDeviceLinkError as exc:
+            raise MoveError(f"复制完成但临时文件归位失败: {temp} -> {target}: {exc}") from exc
 
         try:
             source.unlink()
@@ -139,6 +156,11 @@ def safe_move_file(source: Path, target: Path, *, verify_sha256: bool = True) ->
         raise MoveError(f"移动前检查失败: {source} -> {target}: {exc}") from exc
 
     if same_device:
-        _move_no_overwrite(source, target)
-        return
+        try:
+            _move_no_overwrite(source, target)
+            return
+        except _CrossDeviceLinkError:
+            # Docker bind mount 可能 st_dev 相同但跨挂载点，rename/link 返回 EXDEV；
+            # 此时必须回退到复制 → 校验 → 删除，不能直接失败。
+            pass
     _copy_then_delete(source, target)
