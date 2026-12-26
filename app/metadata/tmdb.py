@@ -32,6 +32,10 @@ _EN_CANDIDATE_RE = re.compile(r"[A-Za-z][A-Za-z0-9'&]*(?:-[A-Za-z0-9'&]+)*")
 _YEAR_TOKEN_RE = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
 
 
+TMDB_ACCESS_TOKEN_SETTING = "tmdb_access_token"
+TMDB_API_KEY_SETTING = "tmdb_api_key"
+
+
 @dataclass(frozen=True)
 class TmdbSettings:
     enabled: bool = False
@@ -96,6 +100,75 @@ def _parse_release_year(value: object) -> Optional[int]:
         if 1000 <= year <= 9999:
             return year
     return None
+
+
+def _tmdb_explicitly_disabled(environ: Optional[Mapping[str, str]] = None) -> bool:
+    env = os.environ if environ is None else environ
+    raw = str(env.get("TMDB_ENABLED", "auto")).strip().lower()
+    return raw in ("0", "false", "no", "off", "disabled")
+
+
+def load_tmdb_settings(
+    database: Optional[Database] = None,
+    environ: Optional[Mapping[str, str]] = None,
+) -> TmdbSettings:
+    """解析当前生效的 TMDB 设置：WebUI（SQLite）凭据优先，其次环境变量。"""
+
+    env = os.environ if environ is None else environ
+    env_settings = load_tmdb_settings_from_env(env)
+    db_token = ""
+    db_key = ""
+    if database is not None:
+        db_token = (database.get_setting(TMDB_ACCESS_TOKEN_SETTING) or "").strip()
+        db_key = (database.get_setting(TMDB_API_KEY_SETTING) or "").strip()
+    if db_token or db_key:
+        access_token = db_token
+        api_key = db_key
+    else:
+        access_token = env_settings.access_token
+        api_key = env_settings.api_key
+    configured = bool(access_token or api_key)
+    enabled = configured and not _tmdb_explicitly_disabled(env)
+    return replace(
+        env_settings,
+        enabled=enabled,
+        access_token=access_token,
+        api_key=api_key,
+    )
+
+
+def tmdb_status(
+    database: Optional[Database] = None,
+    environ: Optional[Mapping[str, str]] = None,
+) -> dict[str, object]:
+    """返回可安全展示的 TMDB 状态（不包含任何密钥值）。"""
+
+    env = os.environ if environ is None else environ
+    env_settings = load_tmdb_settings_from_env(env)
+    db_token = ""
+    db_key = ""
+    if database is not None:
+        db_token = (database.get_setting(TMDB_ACCESS_TOKEN_SETTING) or "").strip()
+        db_key = (database.get_setting(TMDB_API_KEY_SETTING) or "").strip()
+    settings = load_tmdb_settings(database, env)
+    if db_token or db_key:
+        source = "web"
+    elif env_settings.configured:
+        source = "env"
+    else:
+        source = "none"
+    return {
+        "configured": settings.configured,
+        "enabled": settings.enabled,
+        "language": settings.language,
+        "source": source,
+        "access_token_configured": bool(settings.access_token),
+        "api_key_configured": bool(settings.api_key),
+        "web_access_token_configured": bool(db_token),
+        "web_api_key_configured": bool(db_key),
+        "env_access_token_configured": bool(env_settings.access_token),
+        "env_api_key_configured": bool(env_settings.api_key),
+    }
 
 
 class TmdbClient:
@@ -524,9 +597,13 @@ def enrich_with_tmdb(
 
 
 __all__ = [
+    "TMDB_ACCESS_TOKEN_SETTING",
+    "TMDB_API_KEY_SETTING",
     "TmdbClient",
     "TmdbMovie",
     "TmdbSettings",
     "enrich_with_tmdb",
+    "load_tmdb_settings",
     "load_tmdb_settings_from_env",
+    "tmdb_status",
 ]

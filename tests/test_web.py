@@ -178,6 +178,9 @@ def test_static_ui_and_unauthenticated_access(env):
     assert "快捷测试" not in js.text
     assert "quick-test-name" in js.text
     assert "正在查询 TMDB" in js.text
+    assert "tmdb-access-token" in js.text
+    assert "tmdb-save-btn" in js.text
+    assert "/api/settings/tmdb" in js.text
     assert "快速离线测试" not in js.text
     assert "quick-test-offline-btn" not in js.text
     assert "QUICK_TEST_DEBOUNCE_MS" in js.text
@@ -718,6 +721,70 @@ def test_recognition_preview_and_advanced_rules_apply_reset(env):
     assert reset_advanced.json()["advanced_rules"]["naming"]["cat3_chinese"] == env.rules.naming.cat3_chinese
     assert env.database.get_setting("advanced_rules") is None
     assert "PreviewTag" in env.database.get_setting("cat3_noise_words")
+
+
+def test_tmdb_settings_webui_save_clear_and_preview_uses_credentials(env, monkeypatch):
+    monkeypatch.delenv("TMDB_ACCESS_TOKEN", raising=False)
+    monkeypatch.delenv("TMDB_API_KEY", raising=False)
+    monkeypatch.delenv("TMDB_ENABLED", raising=False)
+    app = _make_app(env)
+    client = TestClient(app)
+    _login(client)
+
+    initial = client.get("/api/settings").json()
+    assert initial["tmdb"]["configured"] is False
+    assert initial["tmdb"]["source"] == "none"
+
+    secret_token = "tmdb-secret-token-value"
+    saved = client.post("/api/settings/tmdb", json={"access_token": secret_token})
+    assert saved.status_code == 200
+    saved_text = saved.text
+    assert secret_token not in saved_text
+    body = saved.json()
+    assert body["ok"] is True
+    assert body["tmdb"]["configured"] is True
+    assert body["tmdb"]["enabled"] is True
+    assert body["tmdb"]["source"] == "web"
+    assert body["tmdb"]["web_access_token_configured"] is True
+    assert body["tmdb"]["web_api_key_configured"] is False
+
+    settings_after = client.get("/api/settings")
+    assert secret_token not in settings_after.text
+    assert settings_after.json()["tmdb"]["access_token_configured"] is True
+    logs = env.database.list_operation_logs()
+    assert any(log["operation"] == "TMDB_SETTINGS_CHANGE" for log in logs)
+    assert all(secret_token not in (log.get("result") or "") for log in logs)
+    assert env.database.get_setting("tmdb_access_token") == secret_token
+
+    # 保存后预览立即使用新的 TMDB 凭据（通过 fake enrich 验证）
+    calls: list[str] = []
+
+    def fake_enrich(tmdb_client, name, cfg, rls, classification):
+        calls.append(name)
+        return classification
+
+    monkeypatch.setattr("app.web.enrich_with_tmdb", fake_enrich)
+    sample = "天蝎座之夜3ScorpioNights3（2022）高清中字98堂特供版.mp4"
+    preview = client.post(
+        "/api/settings/recognition/preview",
+        json={"settings": {}, "advanced_rules": None, "samples": [sample]},
+    )
+    assert preview.status_code == 200
+    assert len(calls) == 2  # 当前规则 + 草稿规则各一次
+
+    cleared = client.post("/api/settings/tmdb", json={"clear": True})
+    assert cleared.status_code == 200
+    assert cleared.json()["tmdb"]["configured"] is False
+    assert cleared.json()["tmdb"]["source"] == "none"
+    assert env.database.get_setting("tmdb_access_token") is None
+
+    api_key_saved = client.post("/api/settings/tmdb", json={"api_key": "web-api-key"})
+    assert api_key_saved.status_code == 200
+    assert api_key_saved.json()["tmdb"]["web_api_key_configured"] is True
+    assert api_key_saved.json()["tmdb"]["source"] == "web"
+
+    empty = client.post("/api/settings/tmdb", json={})
+    assert empty.status_code == 400
 
 
 def test_toggle_dry_run_mode_override_and_approve_archives(env, clock):

@@ -50,18 +50,19 @@
 | `WEBUI_SECRET_KEY` | 可留空 | 会话 Cookie HMAC 密钥；留空时由用户名+密码派生 |
 | `WEBUI_SESSION_HOURS` | `12` | 登录会话有效期（小时） |
 | `WEBUI_COOKIE_SECURE` | `0` | 通过 HTTPS 反代访问时设为 `1`，Cookie 仅 HTTPS 发送 |
-| `TMDB_ACCESS_TOKEN` | 空 | TMDB v4 Read Access Token，优先使用；与 `TMDB_API_KEY` 至少填一个即可启用元数据辅助 |
-| `TMDB_API_KEY` | 空 | TMDB v3 API Key，备选（未填 Access Token 时使用） |
+| `TMDB_ACCESS_TOKEN` | 空 | 可选的 `.env` 回退配置：TMDB v4 Read Access Token；推荐直接在 WebUI 设置页保存 |
+| `TMDB_API_KEY` | 空 | 可选的 `.env` 回退配置：TMDB v3 API Key；WebUI 凭据优先于 `.env` |
 | `TMDB_LANGUAGE` | `zh-CN` | TMDB 标题匹配语言 |
 | `TMDB_TIMEOUT_SECONDS` | `10` | TMDB 请求超时（1–60 秒） |
 | `TMDB_CACHE_DAYS` | `30` | TMDB 查询结果 SQLite 缓存天数（0 表示不缓存） |
 | `TMDB_ENABLED` | `auto` | `auto` 时只要填写 Token/Key 就启用；设为 `0`/`false` 可显式关闭 |
 
-### TMDB 元数据辅助（可选）
+### TMDB 元数据辅助（可选，WebUI 推荐）
 
-- 凭据只放在宿主机 `/vol1/1000/docker/compose/media-organizer/.env` 的 `TMDB_ACCESS_TOKEN` 或 `TMDB_API_KEY`，由 Compose 通过环境变量注入容器；**不要写进仓库、`config.yaml` 或 WebUI**，日志与接口不会回显密钥。
-- 推荐填写 `TMDB_ACCESS_TOKEN`（v4 Read Access Token）；如果没有，填写 `TMDB_API_KEY`（v3 API Key）。两者都留空时功能完全关闭，仅使用离线识别。
-- 修改 `.env` 后执行 `docker compose up -d --force-recreate` 重建容器生效；WebUI「目录与说明」会显示 TMDB 状态（已启用 / 未配置，不显示密钥）。
+- **WebUI 设置**：打开「设置 → 识别与规则 → TMDB 元数据辅助」，可填写 `Access Token（v4，优先）` 或 `API Key（v3，备选）`，保存后立即用于扫描/在线预览，无需重启容器；支持「清除 WebUI 凭据」。
+- 凭据保存在本地 SQLite `runtime_settings`（`tmdb_access_token` / `tmdb_api_key`），**WebUI 凭据整体优先于 `.env`**；接口与操作日志不会回显或记录密钥值。清除 WebUI 凭据后，如 `.env` 仍有值会自动回退到 `.env`。
+- `.env` 仍可保留 `TMDB_ACCESS_TOKEN` / `TMDB_API_KEY` 作为回退/无 WebUI 配置方式；`.env` 修改后需要 `docker compose up -d --force-recreate` 重建容器生效。`TMDB_ENABLED=0` 可强制禁用 TMDB（优先级最高）。
+- WebUI「目录与说明」与「TMDB 元数据辅助」卡片会显示当前来源（WebUI / .env / 未配置），不显示密钥。
 - 容器需要能访问 `https://api.themoviedb.org`。在扫描分析 / 预览中，CAT3 或未识别条目会尝试用 TMDB 搜索并匹配标题与年份；只有标题相似度达标且年份一致时才会用 TMDB 结果修正片名/年份（例如清理前缀噪声），请求失败、超时或未匹配时保留离线结构识别结果，不阻塞归档。
 - 查询结果缓存在 SQLite `metadata_cache` 表（默认 30 天），避免重复请求；缓存天数可通过 `TMDB_CACHE_DAYS` 调整。
 
@@ -73,8 +74,8 @@ cd /vol1/1000/docker/compose/media-organizer
 # 1) 校验编排与变量
 docker compose config
 
-# 2) 构建镜像（Python 3.12 + ffmpeg/ffprobe）
-docker compose build
+# 2) 拉取远程镜像（由 GitHub Actions 构建并推送到 GHCR）
+docker compose pull
 
 # 3) 启动（默认 Dry Run，下载目录只读）
 docker compose up -d
@@ -228,19 +229,50 @@ docker compose start
 
 修改 `rules.yaml` 或 `config.yaml` 后需注意：仓库中的 `config/` 是镜像内默认副本；实际运行以 `appdata/media-organizer/config/` 为准，升级代码不会覆盖宿主机配置。
 
-## 8. 升级代码/镜像
+## 8. 远程镜像与升级（GitHub Actions → GHCR）
+
+### 8.1 镜像发布工作流
+
+仓库内 `.github/workflows/docker.yml`：
+
+- **触发时机**：
+  - `push` 到 `main`：先跑 pytest，通过后构建并推送 `latest`、`main`、`sha-<短哈希>` 标签；
+  - 推送 `v*` 标签：运行测试并推送版本标签（如 `v1.0.0`）与 `sha-<短哈希>`；
+  - Pull Request：只运行测试，不推送镜像；
+  - `workflow_dispatch`：支持在 GitHub Actions 页面手动重跑发布。
+- **镜像地址**：`ghcr.io/314432150/media-auto-organizer`（`linux/amd64,linux/arm64`）。
+- **为什么不在每个分支 push 都发布**：功能分支提交会快速产生大量无用镜像标签；以 `main` 作为可部署分支、`v*` 作为正式版本即可，且每次都先通过 pytest 再构建。
+
+### 8.2 NAS 侧 Compose
+
+`/vol1/1000/docker/compose/media-organizer/docker-compose.yml` 已改为远程镜像：
+
+```yaml
+image: ${MEDIA_ORGANIZER_IMAGE:-ghcr.io/314432150/media-auto-organizer}:${IMAGE_TAG:-latest}
+```
+
+`.env` 中对应：
+
+```dotenv
+MEDIA_ORGANIZER_IMAGE=ghcr.io/314432150/media-auto-organizer
+IMAGE_TAG=latest
+```
+
+### 8.3 拉取与部署
+
+1. 首次发布后，到 GitHub 仓库的 Packages 设置把 `media-auto-organizer` 包改为 **Public**（或执行 `docker login ghcr.io`，使用有 `read:packages` 权限的 GitHub PAT）。
+2. NAS 上执行：
 
 ```bash
-cd /vol1/1000/home/fishme/projects/media-auto-organizer
-git pull
-
 cd /vol1/1000/docker/compose/media-organizer
-docker compose build
+docker compose pull
 docker compose up -d
 docker compose logs -f --tail=100
 ```
 
-持久化配置、数据库与日志在挂载卷中，升级不会丢失。
+GitHub Actions 只负责测试并发布镜像，不能直接访问你的内网 NAS；如需自动部署，可后续增加 NAS 侧 Watchtower、自托管 Runner 或带 NAS SSH 凭据的部署 Job（涉及把 SSH 私钥保存为 GitHub Secrets，按需再加）。
+
+持久化配置、数据库与日志在挂载卷中，升级镜像不会丢失。
 
 ## 9. 排障
 

@@ -8,11 +8,15 @@ from dataclasses import dataclass
 
 from app.analyzer import Analyzer, ProbeResult
 from app.metadata.tmdb import (
+    TMDB_ACCESS_TOKEN_SETTING,
+    TMDB_API_KEY_SETTING,
     TmdbClient,
     TmdbMovie,
     TmdbSettings,
     enrich_with_tmdb,
+    load_tmdb_settings,
     load_tmdb_settings_from_env,
+    tmdb_status,
 )
 from app.recognizers.classifier import classify
 
@@ -70,6 +74,30 @@ def test_tmdb_settings_from_env():
     missing = load_tmdb_settings_from_env({})
     assert missing.enabled is False
     assert missing.configured is False
+
+
+def test_database_tmdb_credentials_override_env_and_fallback(env):
+    env.database.set_setting(TMDB_API_KEY_SETTING, "web-key", "2026-01-01T00:00:00+00:00")
+    settings = load_tmdb_settings(
+        env.database, {"TMDB_ACCESS_TOKEN": "env-token", "TMDB_API_KEY": "env-key"}
+    )
+    # WebUI 保存了凭据时只使用 WebUI 凭据（避免被 .env 的 token 抢先）
+    assert settings.enabled is True
+    assert settings.access_token == ""
+    assert settings.api_key == "web-key"
+
+    status = tmdb_status(
+        env.database, {"TMDB_ACCESS_TOKEN": "env-token", "TMDB_API_KEY": "env-key"}
+    )
+    assert status["source"] == "web"
+    assert status["web_api_key_configured"] is True
+    assert status["env_access_token_configured"] is True
+
+    env.database.delete_settings([TMDB_API_KEY_SETTING])
+    fallback = load_tmdb_settings(env.database, {"TMDB_ACCESS_TOKEN": "env-token"})
+    assert fallback.enabled is True
+    assert fallback.access_token == "env-token"
+    assert fallback.api_key == ""
 
 
 def test_tmdb_client_bearer_auth_parsing_and_cache(env):

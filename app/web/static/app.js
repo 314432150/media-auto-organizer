@@ -1399,6 +1399,16 @@
       const rulesInfo = data.rules_info || {};
       const tmdbInfo = data.tmdb || {};
       currentTmdbEnabled = Boolean(tmdbInfo.enabled);
+      const tmdbTokenPlaceholder = tmdbInfo.web_access_token_configured
+        ? '已通过 WebUI 保存（留空保持不变）'
+        : tmdbInfo.env_access_token_configured
+          ? '已通过 .env 配置（留空保持不变）'
+          : '粘贴 TMDB Access Token（v4）';
+      const tmdbKeyPlaceholder = tmdbInfo.web_api_key_configured
+        ? '已通过 WebUI 保存（留空保持不变）'
+        : tmdbInfo.env_api_key_configured
+          ? '已通过 .env 配置（留空保持不变）'
+          : '粘贴 TMDB API Key（v3）';
       const configMap = {};
       configItems.forEach((item) => { configMap[item.key] = item; });
       const field = (key, extraClass) => (configMap[key] ? renderConfigSetting(configMap[key], extraClass) : '');
@@ -1639,6 +1649,37 @@
               ${scanBodyHtml}
             </div>
 
+            <div class="card panel settings-section" id="tmdb-settings-card">
+              <div class="section-head">
+                <div>
+                  <h2>TMDB 元数据辅助</h2>
+                  <p class="hint">支持 Access Token（v4，优先）或 API Key（v3）二选一；WebUI 保存的凭据优先于 .env，生效后立即用于扫描和在线预览，无需重启容器。</p>
+                </div>
+                <div class="feature-head-actions">
+                  ${badge(tmdbInfo.enabled ? '已启用' : (tmdbInfo.configured ? '已配置但未启用' : '未配置'), tmdbInfo.enabled ? 'success' : 'neutral')}
+                  ${tmdbInfo.source === 'web' ? badge('WebUI 凭据', 'info') : tmdbInfo.source === 'env' ? badge('.env 凭据', 'neutral') : ''}
+                </div>
+              </div>
+              <div class="form-grid two">
+                <label class="field" for="tmdb-access-token">
+                  <span>TMDB Access Token（v4，优先）</span>
+                  <input id="tmdb-access-token" type="password" autocomplete="new-password" spellcheck="false" placeholder="${attr(tmdbTokenPlaceholder)}">
+                  <small>${tmdbInfo.access_token_configured ? '当前已配置（不会回显）；留空保持不变' : '当前未配置'}</small>
+                </label>
+                <label class="field" for="tmdb-api-key">
+                  <span>TMDB API Key（v3，备选）</span>
+                  <input id="tmdb-api-key" type="password" autocomplete="new-password" spellcheck="false" placeholder="${attr(tmdbKeyPlaceholder)}">
+                  <small>${tmdbInfo.api_key_configured ? '当前已配置（不会回显）；留空保持不变' : '当前未配置'}</small>
+                </label>
+              </div>
+              <p class="form-hint">两种凭据至少填写一种即可；WebUI 凭据保存在本地 SQLite（runtime_settings），不会在日志或接口中回显。清除 WebUI 凭据后，如 .env 仍有配置会自动回退使用 .env。</p>
+              <p id="tmdb-settings-error" class="form-error" role="alert" hidden></p>
+              <div class="settings-pane-actions" style="justify-content:flex-start">
+                <button id="tmdb-clear-btn" class="btn btn-outline btn-sm" type="button" ${tmdbInfo.web_access_token_configured || tmdbInfo.web_api_key_configured ? '' : 'disabled'}>清除 WebUI 凭据</button>
+                <button id="tmdb-save-btn" class="btn btn-primary btn-sm" type="button">保存 TMDB 设置</button>
+              </div>
+            </div>
+
             <p class="form-hint">识别规则（通用、JAV、CAT3、探测与伴随文件）会一起进入预览；确认前不会写入运行时设置。</p>
             <p class="form-error runtime-error" role="alert" hidden></p>
             <div class="settings-pane-actions">
@@ -1746,8 +1787,8 @@
                 <strong>TMDB 元数据辅助：</strong>
                 ${badge(tmdbInfo.enabled ? '已启用' : (tmdbInfo.configured ? '已配置但未启用' : '未配置'), tmdbInfo.enabled ? 'success' : 'neutral')}
                 ${tmdbInfo.enabled
-                  ? `匹配语言 ${escapeHtml(tmdbInfo.language || 'zh-CN')}；仅在需要时辅助 CAT3 标题/年份识别，结果会缓存。`
-                  : '凭据只通过宿主机 .env 配置：填写 TMDB_ACCESS_TOKEN（优先）或 TMDB_API_KEY，然后重建容器；不需要写入 WebUI 或 config.yaml。'}
+                  ? `当前来源：${tmdbInfo.source === 'web' ? 'WebUI 保存的凭据' : '.env 环境变量'}；匹配语言 ${escapeHtml(tmdbInfo.language || 'zh-CN')}；仅在需要时辅助 CAT3 标题/年份识别，结果会缓存。`
+                  : '可在「识别与规则 → TMDB 元数据辅助」或宿主机 .env 填写 TMDB_ACCESS_TOKEN（优先）/ TMDB_API_KEY；WebUI 保存后即时生效。'}
               </div>
             </div>
           </section>
@@ -2138,6 +2179,55 @@
               return;
             }
             executeQuickTest(true);
+          }
+        });
+      }
+
+      const tmdbSaveBtn = byId('tmdb-save-btn');
+      const tmdbClearBtn = byId('tmdb-clear-btn');
+      const tmdbError = byId('tmdb-settings-error');
+      const setTmdbError = (message) => {
+        if (!tmdbError) return;
+        tmdbError.textContent = message || '';
+        tmdbError.hidden = !message;
+      };
+      if (tmdbSaveBtn) {
+        tmdbSaveBtn.addEventListener('click', async () => {
+          setTmdbError('');
+          const token = byId('tmdb-access-token').value.trim();
+          const apiKey = byId('tmdb-api-key').value.trim();
+          if (!token && !apiKey) {
+            setTmdbError('请至少填写 TMDB Access Token 或 API Key');
+            return;
+          }
+          tmdbSaveBtn.disabled = true;
+          tmdbSaveBtn.textContent = '保存中…';
+          try {
+            await api('/api/settings/tmdb', {
+              method: 'POST',
+              body: { access_token: token || null, api_key: apiKey || null },
+            });
+            toast('TMDB 凭据已保存并立即生效', 'success');
+            await loadSettings();
+          } catch (err) {
+            if (err.status !== 401) setTmdbError(err.message || '保存 TMDB 设置失败');
+            tmdbSaveBtn.disabled = false;
+            tmdbSaveBtn.textContent = '保存 TMDB 设置';
+          }
+        });
+        tmdbClearBtn.addEventListener('click', async () => {
+          if (!window.confirm('确认清除 WebUI 保存的 TMDB 凭据？若 .env 仍有配置，将回退使用 .env。')) return;
+          setTmdbError('');
+          tmdbSaveBtn.disabled = true;
+          tmdbClearBtn.disabled = true;
+          try {
+            await api('/api/settings/tmdb', { method: 'POST', body: { clear: true } });
+            toast('WebUI 保存的 TMDB 凭据已清除', 'success');
+            await loadSettings();
+          } catch (err) {
+            if (err.status !== 401) setTmdbError(err.message || '清除 TMDB 凭据失败');
+            tmdbSaveBtn.disabled = false;
+            tmdbClearBtn.disabled = false;
           }
         });
       }

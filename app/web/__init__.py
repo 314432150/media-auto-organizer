@@ -27,7 +27,14 @@ from ..cli import _format_archive_summary, _format_scan_summary
 from ..config import AppConfig, Rules
 from ..database import Database
 from ..logging_setup import configure_logging, get_logger
-from ..metadata.tmdb import TmdbClient, enrich_with_tmdb, load_tmdb_settings_from_env
+from ..metadata.tmdb import (
+    TMDB_ACCESS_TOKEN_SETTING,
+    TMDB_API_KEY_SETTING,
+    TmdbClient,
+    enrich_with_tmdb,
+    load_tmdb_settings,
+    tmdb_status,
+)
 from ..models import MediaType
 from ..recognizers.classifier import classify
 from ..review import (
@@ -215,6 +222,12 @@ class DryRunRequest(BaseModel):
     dry_run: bool
 
 
+class TmdbSettingsRequest(BaseModel):
+    access_token: Optional[str] = None
+    api_key: Optional[str] = None
+    clear: bool = False
+
+
 class RuntimeSettingsRequest(BaseModel):
     settings: dict[str, Any]
 
@@ -250,12 +263,17 @@ def create_app(
 ) -> FastAPI:
     web_settings = settings or load_web_settings_from_env()
     database.init_schema()
-    tmdb_settings = load_tmdb_settings_from_env()
-    tmdb_client = (
-        TmdbClient(tmdb_settings, database)
-        if tmdb_settings.enabled and tmdb_settings.configured
-        else None
-    )
+
+    def _current_tmdb() -> tuple[dict[str, object], Optional[TmdbClient]]:
+        status = tmdb_status(database)
+        settings = load_tmdb_settings(database)
+        client = (
+            TmdbClient(settings, database)
+            if settings.enabled and settings.configured
+            else None
+        )
+        return status, client
+
     if database.get_web_auth() is None:
         database.ensure_web_auth(
             web_settings.username, hash_password(web_settings.password), _now_iso()
@@ -402,7 +420,12 @@ def create_app(
             "dry_run": effective_dry_run(),
         }
 
-    def _classify_preview(name: str, cfg: AppConfig, rls: Rules):
+    def _classify_preview(
+        name: str,
+        cfg: AppConfig,
+        rls: Rules,
+        tmdb_client: Optional[TmdbClient] = None,
+    ):
         result = classify(name, cfg, rls)
         if (
             tmdb_client is not None
@@ -483,11 +506,7 @@ def create_app(
             "config_items": settings_items(database, config, rules),
             "advanced_rules": advanced_rules_snapshot(effective_rules),
             "advanced_defaults": advanced_rules_snapshot(rules),
-            "tmdb": {
-                "configured": bool(tmdb_client is not None),
-                "enabled": bool(tmdb_client is not None),
-                "language": tmdb_settings.language,
-            },
+            "tmdb": tmdb_status(database),
             "paths": paths,
             "rules_info": {
                 "container_file": "/app/config/rules.yaml",
@@ -562,13 +581,14 @@ def create_app(
         else:
             samples = _default_preview_samples()
 
+        _, tmdb_client = _current_tmdb()
         comparison: list[dict[str, Any]] = []
         for sample in samples:
             before = _summarize_classification(
-                _classify_preview(sample, current_config, current_rules)
+                _classify_preview(sample, current_config, current_rules, tmdb_client)
             )
             after = _summarize_classification(
-                _classify_preview(sample, draft_config, draft_rules)
+                _classify_preview(sample, draft_config, draft_rules, tmdb_client)
             )
             comparison.append(
                 {
@@ -619,13 +639,14 @@ def create_app(
             log_samples = []
         if not log_samples:
             log_samples = _default_preview_samples()
+        _, tmdb_client = _current_tmdb()
         changed_parts: list[str] = []
         for sample in log_samples:
             before = _summarize_classification(
-                _classify_preview(sample, current_config, current_rules)
+                _classify_preview(sample, current_config, current_rules, tmdb_client)
             )
             after = _summarize_classification(
-                _classify_preview(sample, draft_config, draft_rules)
+                _classify_preview(sample, draft_config, draft_rules, tmdb_client)
             )
             if before != after:
                 changed_parts.append(
@@ -659,6 +680,59 @@ def create_app(
             "advanced_rules": advanced_rules_snapshot(effective_rules),
             "dry_run": effective_dry_run(),
         }
+
+    @app.post("/api/settings/tmdb")
+    def update_tmdb_settings(
+        payload: TmdbSettingsRequest,
+        request: Request,
+        user: str = Depends(current_user),
+    ) -> dict[str, Any]:
+        now = _now_iso()
+        if payload.clear:
+            database.delete_settings(
+                [TMDB_ACCESS_TOKEN_SETTING, TMDB_API_KEY_SETTING]
+            )
+            database.add_operation_log(
+                None,
+                "TMDB_SETTINGS_CHANGE",
+                now,
+                result="WebUI 凭据已清除",
+            )
+        else:
+            token = (payload.access_token or "").strip()
+            api_key = (payload.api_key or "").strip()
+            if not token and not api_key:
+                raise HTTPException(
+                    status_code=400, detail="请至少填写 TMDB Access Token 或 API Key"
+                )
+            if len(token) > 8192 or len(api_key) > 256:
+                raise HTTPException(status_code=400, detail="TMDB 凭据长度异常")
+            changed: list[str] = []
+            if token:
+                database.set_setting(
+                    TMDB_ACCESS_TOKEN_SETTING,
+                    token,
+                    now,
+                    log_result="已更新 WebUI TMDB Access Token",
+                )
+                changed.append("Access Token")
+            if api_key:
+                database.set_setting(
+                    TMDB_API_KEY_SETTING,
+                    api_key,
+                    now,
+                    log_result="已更新 WebUI TMDB API Key",
+                )
+                changed.append("API Key")
+            database.add_operation_log(
+                None,
+                "TMDB_SETTINGS_CHANGE",
+                now,
+                result="已更新 WebUI 凭据: " + ", ".join(changed),
+            )
+        wake_worker(request)
+        new_status, _ = _current_tmdb()
+        return {"ok": True, "tmdb": new_status}
 
     @app.post("/api/settings/advanced/reset")
     def reset_advanced_rules_endpoint(

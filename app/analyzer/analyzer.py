@@ -13,7 +13,7 @@ from ..database.repository import AnalysisFileRecord
 from ..metadata.tmdb import (
     TmdbClient,
     enrich_with_tmdb,
-    load_tmdb_settings_from_env,
+    load_tmdb_settings,
 )
 from ..models import ClassificationResult, Decision, MediaType
 from ..recognizers.classifier import classify
@@ -74,20 +74,28 @@ class Analyzer:
         self._rules = rules
         self._custom_probe = probe is not None
         self._probe = probe
-        self._tmdb_client = tmdb_client
-        if self._tmdb_client is None and database is not None:
-            tmdb_settings = load_tmdb_settings_from_env()
-            if tmdb_settings.enabled and tmdb_settings.configured:
-                self._tmdb_client = TmdbClient(tmdb_settings, database)
+        self._database = database
+        self._custom_tmdb_client = tmdb_client
+
+    def _current_tmdb_client(self) -> Optional[TmdbClient]:
+        if self._custom_tmdb_client is not None:
+            return self._custom_tmdb_client
+        if self._database is None:
+            return None
+        settings = load_tmdb_settings(self._database)
+        if settings.enabled and settings.configured:
+            return TmdbClient(settings, self._database)
+        return None
 
     def _classify_name(self, name: str, config: AppConfig, rules: Rules) -> ClassificationResult:
         result = classify(name, config, rules)
-        if self._tmdb_client is None:
+        tmdb_client = self._current_tmdb_client()
+        if tmdb_client is None:
             return result
         if result.media_type not in (MediaType.CAT3, MediaType.UNKNOWN):
             return result
         try:
-            return enrich_with_tmdb(self._tmdb_client, name, config, rules, result)
+            return enrich_with_tmdb(tmdb_client, name, config, rules, result)
         except Exception:
             return result
 
