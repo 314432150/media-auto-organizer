@@ -180,6 +180,8 @@ def test_static_ui_and_unauthenticated_access(env):
     assert "正在查询 TMDB" in js.text
     assert "tmdb-access-token" in js.text
     assert "tmdb-save-btn" in js.text
+    assert "tmdb-test-btn" in js.text
+    assert "/api/settings/tmdb/test" in js.text
     assert "/api/settings/tmdb" in js.text
     assert "快速离线测试" not in js.text
     assert "quick-test-offline-btn" not in js.text
@@ -785,6 +787,45 @@ def test_tmdb_settings_webui_save_clear_and_preview_uses_credentials(env, monkey
 
     empty = client.post("/api/settings/tmdb", json={})
     assert empty.status_code == 400
+
+
+def test_tmdb_credentials_test_endpoint(env, monkeypatch):
+    monkeypatch.delenv("TMDB_ACCESS_TOKEN", raising=False)
+    monkeypatch.delenv("TMDB_API_KEY", raising=False)
+    monkeypatch.delenv("TMDB_ENABLED", raising=False)
+    app = _make_app(env)
+    client = TestClient(app)
+    _login(client)
+
+    no_creds = client.post("/api/settings/tmdb/test", json={})
+    assert no_creds.status_code == 200
+    assert no_creds.json()["ok"] is False
+
+    saved = client.post("/api/settings/tmdb", json={"api_key": "test-key"})
+    assert saved.status_code == 200
+
+    seen: list[object] = []
+
+    def fake_check(settings):
+        seen.append(settings.api_key)
+        return {"ok": True, "message": "TMDB 凭据可用（鉴权成功）", "http_status": 200}
+
+    monkeypatch.setattr("app.web.check_tmdb_credentials", fake_check)
+    result = client.post("/api/settings/tmdb/test", json={})
+    assert result.status_code == 200
+    payload = result.json()
+    assert payload["ok"] is True
+    assert payload["source"] == "saved"
+    assert "TMDB 凭据可用" in payload["message"]
+    assert seen == ["test-key"]
+    assert "test-key" not in result.text
+    logs = env.database.list_operation_logs()
+    assert any(log["operation"] == "TMDB_CREDENTIAL_TEST" for log in logs)
+
+    unsaved = client.post("/api/settings/tmdb/test", json={"access_token": "draft-token"})
+    assert unsaved.status_code == 200
+    assert unsaved.json()["source"] == "input"
+    assert "draft-token" not in unsaved.text
 
 
 def test_toggle_dry_run_mode_override_and_approve_archives(env, clock):

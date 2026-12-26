@@ -1601,6 +1601,39 @@
               <div id="quick-test-result" class="quick-test-result" hidden></div>
             </div>
 
+            <div class="card panel settings-section" id="tmdb-settings-card">
+              <div class="section-head">
+                <div>
+                  <h2>TMDB 元数据辅助</h2>
+                  <p class="hint">支持 Access Token（v4，优先）或 API Key（v3）二选一；WebUI 保存的凭据优先于 .env，生效后立即用于扫描和在线预览，无需重启容器。可用「测试凭据」验证输入框中的新凭据（留空则测试当前生效凭据）。</p>
+                </div>
+                <div class="feature-head-actions">
+                  ${badge(tmdbInfo.enabled ? '已启用' : (tmdbInfo.configured ? '已配置但未启用' : '未配置'), tmdbInfo.enabled ? 'success' : 'neutral')}
+                  ${tmdbInfo.source === 'web' ? badge('WebUI 凭据', 'info') : tmdbInfo.source === 'env' ? badge('.env 凭据', 'neutral') : ''}
+                </div>
+              </div>
+              <div class="form-grid two">
+                <label class="field" for="tmdb-access-token">
+                  <span>TMDB Access Token（v4，优先）</span>
+                  <input id="tmdb-access-token" type="password" autocomplete="new-password" spellcheck="false" placeholder="${attr(tmdbTokenPlaceholder)}">
+                  <small>${tmdbInfo.access_token_configured ? '当前已配置（不会回显）；留空保持不变' : '当前未配置'}</small>
+                </label>
+                <label class="field" for="tmdb-api-key">
+                  <span>TMDB API Key（v3，备选）</span>
+                  <input id="tmdb-api-key" type="password" autocomplete="new-password" spellcheck="false" placeholder="${attr(tmdbKeyPlaceholder)}">
+                  <small>${tmdbInfo.api_key_configured ? '当前已配置（不会回显）；留空保持不变' : '当前未配置'}</small>
+                </label>
+              </div>
+              <p class="form-hint">两种凭据至少填写一种即可；WebUI 凭据保存在本地 SQLite（runtime_settings），不会在日志或接口中回显。清除 WebUI 凭据后，如 .env 仍有配置会自动回退使用 .env。</p>
+              <p id="tmdb-settings-error" class="form-error" role="alert" hidden></p>
+              <p id="tmdb-test-result" class="form-hint tmdb-test-result" role="status" aria-live="polite" hidden></p>
+              <div class="settings-pane-actions" style="justify-content:flex-start">
+                <button id="tmdb-test-btn" class="btn btn-outline btn-sm" type="button">测试凭据</button>
+                <button id="tmdb-clear-btn" class="btn btn-outline btn-sm" type="button" ${tmdbInfo.web_access_token_configured || tmdbInfo.web_api_key_configured ? '' : 'disabled'}>清除 WebUI 凭据</button>
+                <button id="tmdb-save-btn" class="btn btn-primary btn-sm" type="button">保存 TMDB 设置</button>
+              </div>
+            </div>
+
             ${commonRecognitionHtml}
             <div class="feature-off-note" id="dual-disabled-warning" hidden>JAV 识别与 CAT3 识别均已关闭：所有媒体条目都会进入人工审核，不会自动识别与归档。</div>
 
@@ -1647,37 +1680,6 @@
                 <button class="btn btn-outline btn-sm" type="button" data-reset-group="probe">恢复本组默认</button>
               </div>
               ${scanBodyHtml}
-            </div>
-
-            <div class="card panel settings-section" id="tmdb-settings-card">
-              <div class="section-head">
-                <div>
-                  <h2>TMDB 元数据辅助</h2>
-                  <p class="hint">支持 Access Token（v4，优先）或 API Key（v3）二选一；WebUI 保存的凭据优先于 .env，生效后立即用于扫描和在线预览，无需重启容器。</p>
-                </div>
-                <div class="feature-head-actions">
-                  ${badge(tmdbInfo.enabled ? '已启用' : (tmdbInfo.configured ? '已配置但未启用' : '未配置'), tmdbInfo.enabled ? 'success' : 'neutral')}
-                  ${tmdbInfo.source === 'web' ? badge('WebUI 凭据', 'info') : tmdbInfo.source === 'env' ? badge('.env 凭据', 'neutral') : ''}
-                </div>
-              </div>
-              <div class="form-grid two">
-                <label class="field" for="tmdb-access-token">
-                  <span>TMDB Access Token（v4，优先）</span>
-                  <input id="tmdb-access-token" type="password" autocomplete="new-password" spellcheck="false" placeholder="${attr(tmdbTokenPlaceholder)}">
-                  <small>${tmdbInfo.access_token_configured ? '当前已配置（不会回显）；留空保持不变' : '当前未配置'}</small>
-                </label>
-                <label class="field" for="tmdb-api-key">
-                  <span>TMDB API Key（v3，备选）</span>
-                  <input id="tmdb-api-key" type="password" autocomplete="new-password" spellcheck="false" placeholder="${attr(tmdbKeyPlaceholder)}">
-                  <small>${tmdbInfo.api_key_configured ? '当前已配置（不会回显）；留空保持不变' : '当前未配置'}</small>
-                </label>
-              </div>
-              <p class="form-hint">两种凭据至少填写一种即可；WebUI 凭据保存在本地 SQLite（runtime_settings），不会在日志或接口中回显。清除 WebUI 凭据后，如 .env 仍有配置会自动回退使用 .env。</p>
-              <p id="tmdb-settings-error" class="form-error" role="alert" hidden></p>
-              <div class="settings-pane-actions" style="justify-content:flex-start">
-                <button id="tmdb-clear-btn" class="btn btn-outline btn-sm" type="button" ${tmdbInfo.web_access_token_configured || tmdbInfo.web_api_key_configured ? '' : 'disabled'}>清除 WebUI 凭据</button>
-                <button id="tmdb-save-btn" class="btn btn-primary btn-sm" type="button">保存 TMDB 设置</button>
-              </div>
             </div>
 
             <p class="form-hint">识别规则（通用、JAV、CAT3、探测与伴随文件）会一起进入预览；确认前不会写入运行时设置。</p>
@@ -2191,7 +2193,42 @@
         tmdbError.textContent = message || '';
         tmdbError.hidden = !message;
       };
+      const tmdbTestBtn = byId('tmdb-test-btn');
+      const tmdbTestResult = byId('tmdb-test-result');
       if (tmdbSaveBtn) {
+        if (tmdbTestBtn) {
+          tmdbTestBtn.addEventListener('click', async () => {
+            setTmdbError('');
+            if (tmdbTestResult) {
+              tmdbTestResult.hidden = true;
+              tmdbTestResult.textContent = '';
+            }
+            const token = byId('tmdb-access-token').value.trim();
+            const apiKey = byId('tmdb-api-key').value.trim();
+            tmdbTestBtn.disabled = true;
+            tmdbTestBtn.textContent = '测试中…';
+            try {
+              const result = await api('/api/settings/tmdb/test', {
+                method: 'POST',
+                body: { access_token: token || null, api_key: apiKey || null },
+              });
+              if (tmdbTestResult) {
+                tmdbTestResult.textContent = result.message || (result.ok ? 'TMDB 凭据可用' : 'TMDB 凭据不可用');
+                tmdbTestResult.className = `form-hint tmdb-test-result ${result.ok ? 'is-ok' : 'is-error'}`;
+                tmdbTestResult.hidden = false;
+              }
+            } catch (err) {
+              if (err.status !== 401 && tmdbTestResult) {
+                tmdbTestResult.textContent = err.message || '测试失败';
+                tmdbTestResult.className = 'form-hint tmdb-test-result is-error';
+                tmdbTestResult.hidden = false;
+              }
+            } finally {
+              tmdbTestBtn.disabled = false;
+              tmdbTestBtn.textContent = '测试凭据';
+            }
+          });
+        }
         tmdbSaveBtn.addEventListener('click', async () => {
           setTmdbError('');
           const token = byId('tmdb-access-token').value.trim();

@@ -12,6 +12,7 @@ import json
 import os
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, replace
@@ -171,6 +172,68 @@ def tmdb_status(
     }
 
 
+def check_tmdb_credentials(
+    settings: TmdbSettings, *, urlopen: Optional[Callable[..., object]] = None
+) -> dict[str, object]:
+    """用 TMDB /configuration 轻量接口验证凭据可用性，不返回/记录密钥。"""
+
+    if not settings.configured:
+        return {
+            "ok": False,
+            "message": "尚未配置 TMDB 凭据，请填写 Access Token 或 API Key",
+            "http_status": None,
+        }
+    params: dict[str, str] = {}
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": "MediaAutoOrganizer/1.0",
+    }
+    if settings.access_token:
+        headers["Authorization"] = f"Bearer {settings.access_token}"
+    elif settings.api_key:
+        params["api_key"] = settings.api_key
+    url = settings.base_url.rstrip("/") + "/configuration"
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    request = urllib.request.Request(url, headers=headers)
+    opener = urlopen or urllib.request.urlopen
+    try:
+        response = opener(request, timeout=settings.timeout_seconds)
+        try:
+            status = int(getattr(response, "status", 200) or 200)
+            response.read()
+        finally:
+            close = getattr(response, "close", None)
+            if callable(close):
+                close()
+        if 200 <= status < 300:
+            return {
+                "ok": True,
+                "message": "TMDB 凭据可用（鉴权成功）",
+                "http_status": status,
+            }
+        return {
+            "ok": False,
+            "message": f"TMDB 凭据验证失败（HTTP {status}）",
+            "http_status": status,
+        }
+    except urllib.error.HTTPError as exc:
+        code = int(exc.code)
+        if code == 401:
+            message = "TMDB 凭据无效或已过期（HTTP 401）"
+        elif code == 403:
+            message = "TMDB 凭据无权限或被拒绝（HTTP 403）"
+        else:
+            message = f"TMDB 凭据验证失败（HTTP {code}）"
+        return {"ok": False, "message": message, "http_status": code}
+    except Exception:
+        return {
+            "ok": False,
+            "message": "无法连接 TMDB 或请求超时，请检查容器网络后重试",
+            "http_status": None,
+        }
+
+
 class TmdbClient:
     def __init__(
         self,
@@ -189,6 +252,9 @@ class TmdbClient:
     @property
     def settings(self) -> TmdbSettings:
         return self._settings
+
+    def check_credentials(self) -> dict[str, object]:
+        return check_tmdb_credentials(self._settings, urlopen=self._urlopen)
 
     def _cache_get(self, cache_key: str) -> Optional[list[TmdbMovie]]:
         if self._db is None or self._settings.cache_days <= 0:
@@ -602,6 +668,7 @@ __all__ = [
     "TmdbClient",
     "TmdbMovie",
     "TmdbSettings",
+    "check_tmdb_credentials",
     "enrich_with_tmdb",
     "load_tmdb_settings",
     "load_tmdb_settings_from_env",

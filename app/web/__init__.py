@@ -10,6 +10,7 @@ import json
 import os
 import secrets
 import threading
+from dataclasses import replace
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -31,6 +32,7 @@ from ..metadata.tmdb import (
     TMDB_ACCESS_TOKEN_SETTING,
     TMDB_API_KEY_SETTING,
     TmdbClient,
+    check_tmdb_credentials,
     enrich_with_tmdb,
     load_tmdb_settings,
     tmdb_status,
@@ -226,6 +228,11 @@ class TmdbSettingsRequest(BaseModel):
     access_token: Optional[str] = None
     api_key: Optional[str] = None
     clear: bool = False
+
+
+class TmdbTestRequest(BaseModel):
+    access_token: Optional[str] = None
+    api_key: Optional[str] = None
 
 
 class RuntimeSettingsRequest(BaseModel):
@@ -733,6 +740,47 @@ def create_app(
         wake_worker(request)
         new_status, _ = _current_tmdb()
         return {"ok": True, "tmdb": new_status}
+
+    @app.post("/api/settings/tmdb/test")
+    def test_tmdb_settings(
+        payload: TmdbTestRequest,
+        user: str = Depends(current_user),
+    ) -> dict[str, Any]:
+        token = (payload.access_token or "").strip()
+        api_key = (payload.api_key or "").strip()
+        base_settings = load_tmdb_settings(database)
+        if token or api_key:
+            settings = replace(
+                base_settings,
+                access_token=token,
+                api_key=api_key,
+                enabled=True,
+            )
+            source = "input"
+        else:
+            settings = base_settings
+            source = "saved"
+        if not settings.configured:
+            return {
+                "ok": False,
+                "message": "尚未配置 TMDB 凭据，请填写 Access Token 或 API Key",
+                "http_status": None,
+                "source": source,
+            }
+        if len(settings.access_token) > 8192 or len(settings.api_key) > 256:
+            raise HTTPException(status_code=400, detail="TMDB 凭据长度异常")
+        result = check_tmdb_credentials(settings)
+        database.add_operation_log(
+            None,
+            "TMDB_CREDENTIAL_TEST",
+            _now_iso(),
+            result=(
+                "SUCCESS"
+                if result.get("ok")
+                else f"FAILED: {str(result.get('message') or '')[:160]}"
+            ),
+        )
+        return {**result, "source": source}
 
     @app.post("/api/settings/advanced/reset")
     def reset_advanced_rules_endpoint(

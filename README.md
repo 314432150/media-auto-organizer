@@ -138,7 +138,7 @@ export WEBUI_USERNAME=admin WEBUI_PASSWORD='change-me' WEBUI_SECRET_KEY='random-
 .venv/bin/python -m app.web --config config/config.yaml --rules config/rules.yaml --no-worker
 ```
 
-WebUI 环境变量：`WEBUI_USERNAME` / `WEBUI_PASSWORD`（必填，仅首次用于初始化数据库凭据；之后在 WebUI「设置」页修改用户名和密码）、`WEBUI_SECRET_KEY`（可选，留空时由用户名+密码派生）、`WEBUI_HOST` / `WEBUI_PORT`（默认 `0.0.0.0:8080`）、`WEBUI_SESSION_HOURS`（默认 12）、`WEBUI_COOKIE_SECURE`（HTTPS 反代时设 `1`）。运行模式切换保存在 SQLite `runtime_settings`（`dry_run=true/false`），优先于 `config.yaml` 的 `general.dry_run`。可选 TMDB 元数据辅助可直接在 WebUI「设置 → 识别与规则 → TMDB 元数据辅助」填写 `Access Token（v4，优先）` 或 `API Key（v3）`，保存后立即生效、保存在 SQLite 且不会回显；WebUI 凭据整体优先于 `.env` 的 `TMDB_ACCESS_TOKEN` / `TMDB_API_KEY`（兼容 .env 回退，`TMDB_LANGUAGE`、`TMDB_TIMEOUT_SECONDS`、`TMDB_CACHE_DAYS`、`TMDB_ENABLED` 仍由环境变量控制）。未配置时完全离线，配置后只对 CAT3/未识别条目做标题年份校验，结果缓存于 SQLite `metadata_cache`。
+WebUI 环境变量：`WEBUI_USERNAME` / `WEBUI_PASSWORD`（必填，仅首次用于初始化数据库凭据；之后在 WebUI「设置」页修改用户名和密码）、`WEBUI_SECRET_KEY`（可选，留空时由用户名+密码派生）、`WEBUI_HOST` / `WEBUI_PORT`（默认 `0.0.0.0:8080`）、`WEBUI_SESSION_HOURS`（默认 12）、`WEBUI_COOKIE_SECURE`（HTTPS 反代时设 `1`）。运行模式切换保存在 SQLite `runtime_settings`（`dry_run=true/false`），优先于 `config.yaml` 的 `general.dry_run`。可选 TMDB 元数据辅助可直接在 WebUI「设置 → 识别与规则」顶部的 TMDB 卡片填写 `Access Token（v4，优先）` 或 `API Key（v3）`，支持「测试凭据」验证可用性（输入框有值时测试输入值，否则测试当前生效凭据）；保存后立即生效、保存在 SQLite 且不会回显；WebUI 凭据整体优先于 `.env` 的 `TMDB_ACCESS_TOKEN` / `TMDB_API_KEY`（兼容 .env 回退，`TMDB_LANGUAGE`、`TMDB_TIMEOUT_SECONDS`、`TMDB_CACHE_DAYS`、`TMDB_ENABLED` 仍由环境变量控制）。未配置时完全离线，配置后只对 CAT3/未识别条目做标题年份校验，结果缓存于 SQLite `metadata_cache`。
 
 说明：默认 `config.yaml` 中路径是容器内路径（`/downloads`、`/app/data/...`），本机调试时请复制一份配置并改为本地绝对路径；`analyze` / `scan` / `archive` / `review` 均支持 `--json`。正式归档前请先确认 `general.dry_run` 已设为 `false`，并建议先用 Dry Run 检查结果。
 

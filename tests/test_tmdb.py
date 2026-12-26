@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import urllib.error
 import urllib.parse
 from dataclasses import dataclass
 
@@ -13,6 +14,7 @@ from app.metadata.tmdb import (
     TmdbClient,
     TmdbMovie,
     TmdbSettings,
+    check_tmdb_credentials,
     enrich_with_tmdb,
     load_tmdb_settings,
     load_tmdb_settings_from_env,
@@ -98,6 +100,60 @@ def test_database_tmdb_credentials_override_env_and_fallback(env):
     assert fallback.enabled is True
     assert fallback.access_token == "env-token"
     assert fallback.api_key == ""
+
+
+def test_check_tmdb_credentials_success_and_errors():
+    class OkResponse:
+        status = 200
+
+        def read(self):
+            return b"{}"
+
+        def close(self):
+            return None
+
+    calls = []
+
+    def ok_urlopen(request, timeout=None):
+        calls.append(request)
+        return OkResponse()
+
+    token_result = check_tmdb_credentials(
+        TmdbSettings(enabled=True, access_token="secret-token"), urlopen=ok_urlopen
+    )
+    assert token_result["ok"] is True
+    assert "401" not in token_result["message"]
+    assert token_result["message"] and "secret-token" not in token_result["message"]
+    assert calls[0].full_url.endswith("/configuration")
+    assert calls[0].get_header("Authorization") == "Bearer secret-token"
+
+    key_result = check_tmdb_credentials(
+        TmdbSettings(enabled=True, api_key="secret-key"), urlopen=ok_urlopen
+    )
+    assert key_result["ok"] is True
+    assert "api_key=secret-key" in calls[1].full_url
+
+    def unauthorized(request, timeout=None):
+        raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", None, None)
+
+    bad = check_tmdb_credentials(
+        TmdbSettings(enabled=True, access_token="bad-token"), urlopen=unauthorized
+    )
+    assert bad["ok"] is False
+    assert "401" in bad["message"]
+    assert "bad-token" not in bad["message"]
+
+    def network_error(request, timeout=None):
+        raise OSError("network down")
+
+    offline = check_tmdb_credentials(
+        TmdbSettings(enabled=True, api_key="secret-key"), urlopen=network_error
+    )
+    assert offline["ok"] is False
+    assert "secret-key" not in offline["message"]
+
+    missing = check_tmdb_credentials(TmdbSettings(enabled=False))
+    assert missing["ok"] is False
 
 
 def test_tmdb_client_bearer_auth_parsing_and_cache(env):

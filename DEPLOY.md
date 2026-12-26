@@ -59,7 +59,8 @@
 
 ### TMDB 元数据辅助（可选，WebUI 推荐）
 
-- **WebUI 设置**：打开「设置 → 识别与规则 → TMDB 元数据辅助」，可填写 `Access Token（v4，优先）` 或 `API Key（v3，备选）`，保存后立即用于扫描/在线预览，无需重启容器；支持「清除 WebUI 凭据」。
+- **WebUI 设置**：打开「设置 → 识别与规则」，卡片位于页面顶部（快速测试下方），可填写 `Access Token（v4，优先）` 或 `API Key（v3，备选）`，保存后立即用于扫描/在线预览，无需重启容器；支持「清除 WebUI 凭据」。
+- **测试凭据**：点击「测试凭据」会请求 TMDB `/configuration` 验证凭据可用性；输入框有内容时测试输入值（不保存），留空则测试当前生效凭据；成功/401/403/网络失败均给出明确状态提示，且不会回显密钥。
 - 凭据保存在本地 SQLite `runtime_settings`（`tmdb_access_token` / `tmdb_api_key`），**WebUI 凭据整体优先于 `.env`**；接口与操作日志不会回显或记录密钥值。清除 WebUI 凭据后，如 `.env` 仍有值会自动回退到 `.env`。
 - `.env` 仍可保留 `TMDB_ACCESS_TOKEN` / `TMDB_API_KEY` 作为回退/无 WebUI 配置方式；`.env` 修改后需要 `docker compose up -d --force-recreate` 重建容器生效。`TMDB_ENABLED=0` 可强制禁用 TMDB（优先级最高）。
 - WebUI「目录与说明」与「TMDB 元数据辅助」卡片会显示当前来源（WebUI / .env / 未配置），不显示密钥。
