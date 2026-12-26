@@ -46,8 +46,10 @@ def test_deploy_guide_covers_required_topics():
         "Web 审核界面",
         "WEBUI_PASSWORD",
         "WEBUI_HOST_PORT",
-        "TMDB_ACCESS_TOKEN",
-        "TMDB_API_KEY",
+        "TMDB 元数据辅助",
+        "web-reset-password",
+        "保持登录",
+        "忘记密码",
     ):
         assert keyword in text
 

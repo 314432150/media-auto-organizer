@@ -823,6 +823,50 @@ class Database:
             )
             return dict(row)
 
+    def reset_web_credentials(
+        self,
+        password_hash: str,
+        now_iso: str,
+        *,
+        username: Optional[str] = None,
+        operation: str = "WEB_PASSWORD_RESET",
+    ) -> Optional[dict]:
+        with self._connect() as conn:
+            if username is not None:
+                cursor = conn.execute(
+                    """
+                    UPDATE web_auth
+                    SET username = ?, password_hash = ?,
+                        session_version = session_version + 1, updated_at = ?
+                    WHERE id = 1
+                    """,
+                    (username, password_hash, now_iso),
+                )
+            else:
+                cursor = conn.execute(
+                    """
+                    UPDATE web_auth
+                    SET password_hash = ?, session_version = session_version + 1,
+                        updated_at = ?
+                    WHERE id = 1
+                    """,
+                    (password_hash, now_iso),
+                )
+            if cursor.rowcount == 0:
+                return None
+            row = conn.execute("SELECT * FROM web_auth WHERE id = 1").fetchone()
+            self._log(
+                conn,
+                None,
+                operation,
+                now_iso,
+                result=(
+                    "密码已重置，所有旧会话失效"
+                    + ("，用户名已更新" if username is not None else "")
+                ),
+            )
+            return dict(row)
+
     def update_web_username(self, username: str, now_iso: str) -> dict:
         with self._connect() as conn:
             cursor = conn.execute(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import secrets
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -100,6 +101,18 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_config_arguments(review_reject)
     review_reject.add_argument("task_id", type=int, help="审核任务 ID")
     review_reject.add_argument("--reason", default=None, help="拒绝原因")
+
+    reset_pw = subparsers.add_parser(
+        "web-reset-password",
+        help="在容器内重置 WebUI 登录密码（无需旧密码；会使所有旧会话失效）",
+    )
+    _add_config_arguments(reset_pw)
+    reset_pw.add_argument("--username", default=None, help="同时修改登录用户名（可选）")
+    reset_pw.add_argument(
+        "--password",
+        default=None,
+        help="指定新密码（至少 8 位）；不指定则自动生成随机密码并只显示一次",
+    )
     return parser
 
 
@@ -380,6 +393,69 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             for index, result in enumerate(results, start=1)
         ]
         print("\n\n".join(blocks))
+        return 0
+
+    if args.command == "web-reset-password":
+        from .web.security import MIN_PASSWORD_LENGTH, hash_password, validate_username
+
+        username = args.username.strip() if args.username else None
+        if username is not None and not validate_username(username):
+            print(
+                "用户名格式错误：需为 3-32 位字母、数字、下划线、点或连字符",
+                file=sys.stderr,
+            )
+            return 2
+        password = args.password
+        generated = False
+        if password is None or password == "":
+            password = secrets.token_urlsafe(9)
+            generated = True
+        if len(password) < MIN_PASSWORD_LENGTH:
+            print(f"新密码至少需要 {MIN_PASSWORD_LENGTH} 个字符", file=sys.stderr)
+            return 2
+        database = Database(config.paths.database)
+        try:
+            database.init_schema()
+            now_iso = datetime.now(timezone.utc).isoformat()
+            auth = database.get_web_auth()
+            if auth is None:
+                initial_username = username or "admin"
+                auth = database.ensure_web_auth(
+                    initial_username, hash_password(password), now_iso
+                )
+                database.add_operation_log(
+                    None,
+                    "WEB_PASSWORD_RESET",
+                    now_iso,
+                    result="WebUI 认证已初始化并设置登录密码",
+                )
+            else:
+                auth = database.reset_web_credentials(
+                    hash_password(password), now_iso, username=username
+                )
+                if auth is None:
+                    print("WebUI 认证状态异常，重置失败", file=sys.stderr)
+                    return 2
+        except OSError as exc:
+            print(f"重置失败: {exc}", file=sys.stderr)
+            return 2
+        if args.as_json:
+            print(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "username": auth["username"],
+                        "generated_password": password if generated else None,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+        else:
+            print(f"WebUI 密码已重置；用户名: {auth['username']}")
+            if generated:
+                print(f"新密码（仅本次显示，请立即保存）: {password}")
+            print("所有已登录会话已失效，请返回登录页使用新密码登录。")
         return 0
 
     if args.command == "scan":

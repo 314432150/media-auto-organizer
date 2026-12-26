@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -9,6 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app import cli
 from app.analyzer import Analyzer, ProbeResult
 from app.database import ItemStatus
 from app.scanner import Scanner
@@ -133,6 +135,11 @@ def test_static_ui_and_unauthenticated_access(env):
     assert 'name="viewport"' in html
     assert "/static/app.js" in html
     assert "/static/styles.css" in html
+    assert 'id="login-remember"' in html
+    assert "保持登录" in html
+    assert 'id="forgot-password-btn"' in html
+    assert 'id="forgot-password-panel"' in html
+    assert "web-reset-password" in html
 
     for route in ("/reviews", "/items", "/settings", "/login"):
         page = client.get(route)
@@ -181,6 +188,15 @@ def test_static_ui_and_unauthenticated_access(env):
     assert "tmdb-access-token" in js.text
     assert "tmdb-save-btn" in js.text
     assert "tmdb-test-btn" in js.text
+    assert "tmdb-language" in js.text
+    assert "tmdb-timeout-seconds" in js.text
+    assert "tmdb-cache-days" in js.text
+    assert "tmdb-enabled" in js.text
+    assert "initializeCollapsible" not in js.text
+    assert "enhanceCollapsibleSections" in js.text
+    assert "collapse-toggle" in js.text
+    assert "login-remember" in js.text
+    assert "forgot-password-panel" in js.text
     assert "/api/settings/tmdb/test" in js.text
     assert "/api/settings/tmdb" in js.text
     assert "快速离线测试" not in js.text
@@ -197,6 +213,10 @@ def test_static_ui_and_unauthenticated_access(env):
     assert ".feature-toggle" in css.text
     assert ".password-toggle" in css.text
     assert ".icon-eye-off" in css.text
+    assert ".collapse-toggle" in css.text
+    assert ".is-collapsed" in css.text
+    assert ".forgot-password-panel" in css.text
+    assert ".login-remember" in css.text
 
     assert client.get("/api/health").json() == {"status": "ok"}
     for path in ("/api/me", "/api/overview", "/api/reviews", "/api/items"):
@@ -785,8 +805,126 @@ def test_tmdb_settings_webui_save_clear_and_preview_uses_credentials(env, monkey
     assert api_key_saved.json()["tmdb"]["web_api_key_configured"] is True
     assert api_key_saved.json()["tmdb"]["source"] == "web"
 
+    params_saved = client.post(
+        "/api/settings/tmdb",
+        json={
+            "language": "zh-TW",
+            "timeout_seconds": 25,
+            "cache_days": 7,
+            "enabled": False,
+        },
+    )
+    assert params_saved.status_code == 200
+    tmdb = params_saved.json()["tmdb"]
+    assert tmdb["language"] == "zh-TW"
+    assert tmdb["timeout_seconds"] == 25
+    assert tmdb["cache_days"] == 7
+    assert tmdb["enabled"] is False
+    assert tmdb["enabled_preference"] is False
+    assert tmdb["configured"] is True
+    assert env.database.get_setting("tmdb_timeout_seconds") == "25"
+    assert env.database.get_setting("tmdb_cache_days") == "7"
+
+    invalid_lang = client.post("/api/settings/tmdb", json={"language": "bad lang"})
+    assert invalid_lang.status_code == 400
+    invalid_timeout = client.post("/api/settings/tmdb", json={"timeout_seconds": 0})
+    assert invalid_timeout.status_code == 400
+    invalid_cache = client.post("/api/settings/tmdb", json={"cache_days": -1})
+    assert invalid_cache.status_code == 400
+
     empty = client.post("/api/settings/tmdb", json={})
-    assert empty.status_code == 400
+    assert empty.status_code == 200
+
+
+def test_login_remember_me_sets_longer_session_cookie(env):
+    app = _make_app(env)
+    remembered = TestClient(app)
+    response = remembered.post(
+        "/api/login",
+        json={"username": "admin", "password": "secret-pass", "remember": True},
+    )
+    assert response.status_code == 200
+    assert response.json()["remember"] is True
+    assert "Max-Age=2592000" in response.headers.get("set-cookie", "")
+    assert remembered.get("/api/me").status_code == 200
+
+    normal = TestClient(app)
+    response2 = normal.post(
+        "/api/login",
+        json={"username": "admin", "password": "secret-pass", "remember": False},
+    )
+    assert response2.status_code == 200
+    assert "Max-Age=43200" in response2.headers.get("set-cookie", "")
+
+
+def test_web_reset_password_cli(env, capsys):
+    app = _make_app(env)
+    client = TestClient(app)
+    _login(client)
+    assert client.get("/api/me").status_code == 200
+
+    rc = cli.main(
+        [
+            "web-reset-password",
+            "--config",
+            str(env.config_path),
+            "--rules",
+            str(env.rules_path),
+            "--password",
+            "new-pass-123",
+        ]
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "密码已重置" in out
+    assert "new-pass-123" not in out
+    assert client.get("/api/me").status_code == 401
+
+    old_login = TestClient(app).post(
+        "/api/login", json={"username": "admin", "password": "secret-pass"}
+    )
+    assert old_login.status_code == 401
+    new_login = TestClient(app).post(
+        "/api/login", json={"username": "admin", "password": "new-pass-123"}
+    )
+    assert new_login.status_code == 200
+    logs = env.database.list_operation_logs()
+    assert any(log["operation"] == "WEB_PASSWORD_RESET" for log in logs)
+
+    rc = cli.main(
+        [
+            "web-reset-password",
+            "--config",
+            str(env.config_path),
+            "--rules",
+            str(env.rules_path),
+            "--username",
+            "operator",
+            "--json",
+        ]
+    )
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["username"] == "operator"
+    generated = payload["generated_password"]
+    assert isinstance(generated, str) and len(generated) >= 8
+    assert TestClient(app).post(
+        "/api/login", json={"username": "operator", "password": generated}
+    ).status_code == 200
+
+    rc = cli.main(
+        [
+            "web-reset-password",
+            "--config",
+            str(env.config_path),
+            "--rules",
+            str(env.rules_path),
+            "--password",
+            "short",
+        ]
+    )
+    assert rc == 2
+    assert "至少" in capsys.readouterr().err
 
 
 def test_tmdb_credentials_test_endpoint(env, monkeypatch):

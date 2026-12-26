@@ -50,22 +50,19 @@
 | `WEBUI_SECRET_KEY` | 可留空 | 会话 Cookie HMAC 密钥；留空时由用户名+密码派生 |
 | `WEBUI_SESSION_HOURS` | `12` | 登录会话有效期（小时） |
 | `WEBUI_COOKIE_SECURE` | `0` | 通过 HTTPS 反代访问时设为 `1`，Cookie 仅 HTTPS 发送 |
-| `TMDB_ACCESS_TOKEN` | 空 | 可选的 `.env` 回退配置：TMDB v4 Read Access Token；推荐直接在 WebUI 设置页保存 |
-| `TMDB_API_KEY` | 空 | 可选的 `.env` 回退配置：TMDB v3 API Key；WebUI 凭据优先于 `.env` |
-| `TMDB_LANGUAGE` | `zh-CN` | TMDB 标题匹配语言 |
-| `TMDB_TIMEOUT_SECONDS` | `10` | TMDB 请求超时（1–60 秒） |
-| `TMDB_CACHE_DAYS` | `30` | TMDB 查询结果 SQLite 缓存天数（0 表示不缓存） |
-| `TMDB_ENABLED` | `auto` | `auto` 时只要填写 Token/Key 就启用；设为 `0`/`false` 可显式关闭 |
 
-### TMDB 元数据辅助（可选，WebUI 推荐）
+### TMDB 元数据辅助（可选，全部在 WebUI 配置）
 
-- **WebUI 设置**：打开「设置 → 识别与规则」，卡片位于页面顶部（快速测试下方），可填写 `Access Token（v4，优先）` 或 `API Key（v3，备选）`，保存后立即用于扫描/在线预览，无需重启容器；支持「清除 WebUI 凭据」。
-- **测试凭据**：点击「测试凭据」会请求 TMDB `/configuration` 验证凭据可用性；输入框有内容时测试输入值（不保存），留空则测试当前生效凭据；成功/401/403/网络失败均给出明确状态提示，且不会回显密钥。
-- 凭据保存在本地 SQLite `runtime_settings`（`tmdb_access_token` / `tmdb_api_key`），**WebUI 凭据整体优先于 `.env`**；接口与操作日志不会回显或记录密钥值。清除 WebUI 凭据后，如 `.env` 仍有值会自动回退到 `.env`。
-- `.env` 仍可保留 `TMDB_ACCESS_TOKEN` / `TMDB_API_KEY` 作为回退/无 WebUI 配置方式；`.env` 修改后需要 `docker compose up -d --force-recreate` 重建容器生效。`TMDB_ENABLED=0` 可强制禁用 TMDB（优先级最高）。
-- WebUI「目录与说明」与「TMDB 元数据辅助」卡片会显示当前来源（WebUI / .env / 未配置），不显示密钥。
-- 容器需要能访问 `https://api.themoviedb.org`。在扫描分析 / 预览中，CAT3 或未识别条目会尝试用 TMDB 搜索并匹配标题与年份；只有标题相似度达标且年份一致时才会用 TMDB 结果修正片名/年份（例如清理前缀噪声），请求失败、超时或未匹配时保留离线结构识别结果，不阻塞归档。
-- 查询结果缓存在 SQLite `metadata_cache` 表（默认 30 天），避免重复请求；缓存天数可通过 `TMDB_CACHE_DAYS` 调整。
+- 「设置 → 识别与规则」页顶部的「TMDB 元数据辅助」卡片集中管理全部 TMDB 参数，保存在本地 SQLite `runtime_settings`，修改后立即用于扫描/在线预览，无需重启容器或设置 `.env`：
+  - **凭据**：`Access Token（v4，优先）` 或 `API Key（v3，备选）`，至少填写一种；输入框不回显已保存的密钥；
+  - **TMDB 匹配语言**：默认 `zh-CN`（中文候选使用该语言；纯英文候选固定使用 `en-US` 查询）；
+  - **请求超时（秒）**：1–60，默认 10；
+  - **结果缓存（天）**：0–3650，默认 30（SQLite `metadata_cache`，0 表示不缓存）；
+  - **启用 TMDB 元数据辅助**：关闭后不进行在线匹配，保留已有凭据与参数；无凭据时状态显示“未配置”。
+- **测试凭据**：点击「测试凭据」请求 TMDB `/configuration` 验证可用性；输入框有值时测试输入值（不保存），留空测试当前已保存凭据；成功/401/403/网络失败给出明确状态，且不会回显或记录密钥；结果仅写安全操作日志（`TMDB_CREDENTIAL_TEST`）。
+- 点击「清除 WebUI 凭据」只清除已保存凭据，语言/超时/缓存/启停参数保留；清除后 TMDB 停用，重新填写并保存即可恢复。
+- WebUI「目录与说明」也会显示 TMDB 状态（已启用/已配置但未启用/未配置、凭据来源与参数概要），不显示密钥。
+- 容器需要能访问 `https://api.themoviedb.org`。在扫描分析 / 预览中，CAT3 或未识别条目会尝试用 TMDB 搜索并匹配标题与年份；只有标题相似度达标且年份一致时才会用 TMDB 结果修正片名/年份，请求失败、超时或未匹配时保留离线结构识别结果，不阻塞归档。
 
 ## 3. 首次部署
 
@@ -171,11 +168,18 @@ docker compose logs -f --tail=100
     - 恢复默认：识别与规则页「恢复全部默认」同时清除运行时覆盖与 `advanced_rules`（回退到 `config.yaml` / `rules.yaml` 默认值，不影响运行模式与账号）；运行与扫描页「恢复默认」清除 scan/分类/基础列表运行时覆盖（不影响高级规则、运行模式和账号）。
     - 修改用户名：需验证当前密码；新用户名需为 3-32 位字母、数字、下划线、点或连字符，且不能与当前用户名相同；成功后旧用户名立即失效，其他会话失效，当前页保持登录。
     - 修改登录密码：校验当前密码、最小 8 位、不得与当前密码相同；成功后当前页保持登录，其他会话失效。
+- 设置页各卡片支持右上角「收起/展开」折叠，折叠状态保存在浏览器 localStorage（不影响已保存设置）；TMDB 卡片位于「识别与规则」顶部，便于测试与查看凭据状态。
 - 目录与规则优先级边界：
   - **扫描源目录 / 归档目标目录**（`/downloads`、`/media/CAT3`、`/media/JAV`）来自容器 bind mount，由 `.env` 的 `DOWNLOADS_DIR` / `CAT3_DIR` / `JAV_DIR` 决定；WebUI 仅只读展示容器内路径与可写状态，**不能在运行时直接改写**。需要更换时修改 `.env` 中宿主机路径后执行 `docker compose up -d --force-recreate`；更换下载挂载源后新目录会重新扫描，旧数据库条目按原路径保留。
   - **识别规则与高级规则**：WebUI 保存的规则以 SQLite 运行时覆盖（`runtime_settings`）保存，优先级高于 `/app/config/rules.yaml`（宿主机 `/vol1/1000/docker/appdata/media-organizer/config/rules.yaml`）。`rules.yaml` 仍作为基础默认值，宿主机可直接编辑后重启生效；若 WebUI 已保存覆盖，需要点「恢复默认」或在 SQLite 清除对应键才会回退到文件值。规则改动只影响之后新分析/新扫描条目，已有 `REVIEW_REQUIRED`/`DRY_RUN`/`ARCHIVED` 条目不会自动重算。
   - 安全锁定的项保持只读：`archive.never_overwrite` 恒为 `true`（绝不覆盖）、`archive.preserve_sidecars` 保留伴随文件、`review.enabled` 与路径/时区/数据库等基础设施配置不在 WebUI 实时修改。
-- 忘记密码/用户名重置：停止容器后删除 `web_auth` 表记录（例如 `docker compose run --rm --no-deps media-organizer python -c "import sqlite3; c=sqlite3.connect('/app/data/organizer.sqlite3'); c.execute('DELETE FROM web_auth'); c.commit()"`），重新启动即按 `.env` 的 `WEBUI_USERNAME` / `WEBUI_PASSWORD` 重新初始化用户名和密码。
+- 登录页支持「保持登录」：勾选后会话有效期延长为 30 天（普通登录仍为 `WEBUI_SESSION_HOURS`，默认 12 小时）；仅建议在个人设备使用。
+- 登录页「忘记密码？」展开容器内重置提示：在 NAS 上执行以下命令即可在容器内重置密码（无需旧密码，所有旧会话立即失效）：
+  ```bash
+  cd /vol1/1000/docker/compose/media-organizer
+  docker compose exec media-organizer python -m app.cli web-reset-password --config /app/config/config.yaml
+  ```
+  不指定 `--password` 会自动生成随机新密码并只显示一次；可追加 `--username 新用户名` 同时修改用户名，或用 `--password 新密码` 指定密码（至少 8 位）。
 - 界面为响应式单页应用（桌面侧栏 + 移动端底部导航 / 底部抽屉），支持浅色/深色系统主题；所有静态资源内置（`/static/*`），不依赖外部 CDN。
 - 安全建议：仅内网使用；如需公网访问请放在 HTTPS 反向代理后，并设置 `WEBUI_COOKIE_SECURE=1`、把 `WEBUI_BIND_ADDR` 设为 `127.0.0.1`（或仅反代可达的地址）。基础认证不包含验证码/双因素，密码请使用随机强口令。
 

@@ -161,6 +161,69 @@
     });
   }
 
+  const SETTINGS_COLLAPSED_KEY = 'mao-settings-collapsed-v1';
+
+  function readSettingsCollapsed() {
+    try {
+      const raw = window.localStorage.getItem(SETTINGS_COLLAPSED_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (err) {
+      return {};
+    }
+  }
+
+  function writeSettingsCollapsed(state) {
+    try {
+      window.localStorage.setItem(SETTINGS_COLLAPSED_KEY, JSON.stringify(state));
+    } catch (err) {
+      // localStorage 不可用时仅保持当前页面内状态
+    }
+  }
+
+  function enhanceCollapsibleSections(root) {
+    const collapsedState = readSettingsCollapsed();
+    $$('.settings-section', root || document).forEach((card, index) => {
+      if (card.dataset.collapsibleReady === '1') return;
+      const header = Array.from(card.children).find((child) =>
+        child.classList && child.classList.contains('section-head'),
+      );
+      if (!header) return;
+      card.dataset.collapsibleReady = '1';
+      const titleText =
+        header.querySelector('h2, h3')?.textContent?.trim() || `block-${index}`;
+      const key = card.id || `section:${titleText}`;
+      const actions = document.createElement('div');
+      actions.className = 'section-head-actions';
+      Array.from(header.children)
+        .slice(1)
+        .forEach((node) => actions.appendChild(node));
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'collapse-toggle';
+      toggle.dataset.collapseKey = key;
+      actions.appendChild(toggle);
+      header.appendChild(actions);
+
+      const apply = (isCollapsed) => {
+        card.classList.toggle('is-collapsed', isCollapsed);
+        toggle.setAttribute('aria-expanded', String(!isCollapsed));
+        toggle.title = isCollapsed ? '展开区块' : '收起区块';
+        toggle.innerHTML = `<span class="collapse-chevron" aria-hidden="true">${isCollapsed ? '▸' : '▾'}</span><span>${isCollapsed ? '展开' : '收起'}</span>`;
+      };
+      apply(Boolean(collapsedState[key]));
+      toggle.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const next = !card.classList.contains('is-collapsed');
+        const state = readSettingsCollapsed();
+        state[key] = next;
+        writeSettingsCollapsed(state);
+        apply(next);
+      });
+    });
+  }
+
   function badge(text, tone) {
     return `<span class="pill pill-${tone || 'neutral'}">${escapeHtml(text)}</span>`;
   }
@@ -309,7 +372,8 @@
       button.disabled = true;
       button.textContent = '登录中…';
       try {
-        const result = await api('/api/login', { method: 'POST', body: { username, password } });
+        const remember = Boolean(byId('login-remember')?.checked);
+        const result = await api('/api/login', { method: 'POST', body: { username, password, remember } });
         state.user = result.username;
         byId('login-password').value = '';
         resetPasswordVisibility(byId('login-form'));
@@ -330,6 +394,22 @@
         button.textContent = '登录';
       }
     });
+
+    const forgotBtn = byId('forgot-password-btn');
+    const forgotPanel = byId('forgot-password-panel');
+    const forgotClose = byId('forgot-password-close');
+    if (forgotBtn && forgotPanel) {
+      const setForgotOpen = (open) => {
+        forgotPanel.hidden = !open;
+        forgotBtn.setAttribute('aria-expanded', String(open));
+      };
+      forgotBtn.addEventListener('click', () => {
+        setForgotOpen(forgotPanel.hidden);
+      });
+      if (forgotClose) {
+        forgotClose.addEventListener('click', () => setForgotOpen(false));
+      }
+    }
   }
 
   function bindShell() {
@@ -1399,16 +1479,29 @@
       const rulesInfo = data.rules_info || {};
       const tmdbInfo = data.tmdb || {};
       currentTmdbEnabled = Boolean(tmdbInfo.enabled);
-      const tmdbTokenPlaceholder = tmdbInfo.web_access_token_configured
-        ? '已通过 WebUI 保存（留空保持不变）'
-        : tmdbInfo.env_access_token_configured
-          ? '已通过 .env 配置（留空保持不变）'
-          : '粘贴 TMDB Access Token（v4）';
-      const tmdbKeyPlaceholder = tmdbInfo.web_api_key_configured
-        ? '已通过 WebUI 保存（留空保持不变）'
-        : tmdbInfo.env_api_key_configured
-          ? '已通过 .env 配置（留空保持不变）'
-          : '粘贴 TMDB API Key（v3）';
+      const tmdbTokenPlaceholder = tmdbInfo.access_token_configured
+        ? '已配置（留空保持不变）'
+        : '粘贴 TMDB Access Token（v4）';
+      const tmdbKeyPlaceholder = tmdbInfo.api_key_configured
+        ? '已配置（留空保持不变）'
+        : '粘贴 TMDB API Key（v3）';
+      const tmdbLanguageValues = ['zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR'];
+      if (tmdbInfo.language && !tmdbLanguageValues.includes(tmdbInfo.language)) {
+        tmdbLanguageValues.unshift(tmdbInfo.language);
+      }
+      const tmdbLanguageLabels = {
+        'zh-CN': '简体中文',
+        'zh-TW': '繁體中文',
+        'en-US': 'English',
+        'ja-JP': '日本語',
+        'ko-KR': '한국어',
+      };
+      const tmdbLanguageOptions = tmdbLanguageValues
+        .map(
+          (lang) =>
+            `<option value="${attr(lang)}" ${lang === tmdbInfo.language ? 'selected' : ''}>${escapeHtml(lang)}${tmdbLanguageLabels[lang] ? `（${tmdbLanguageLabels[lang]}）` : ''}</option>`,
+        )
+        .join('');
       const configMap = {};
       configItems.forEach((item) => { configMap[item.key] = item; });
       const field = (key, extraClass) => (configMap[key] ? renderConfigSetting(configMap[key], extraClass) : '');
@@ -1605,7 +1698,7 @@
               <div class="section-head">
                 <div>
                   <h2>TMDB 元数据辅助</h2>
-                  <p class="hint">支持 Access Token（v4，优先）或 API Key（v3）二选一；WebUI 保存的凭据优先于 .env，生效后立即用于扫描和在线预览，无需重启容器。可用「测试凭据」验证输入框中的新凭据（留空则测试当前生效凭据）。</p>
+                  <p class="hint">凭据、语言、超时、缓存与启停全部在 WebUI 管理并保存在本地 SQLite，保存后立即用于扫描/在线预览，无需重启或修改 .env。可用「测试凭据」验证输入框中的新凭据（留空则测试当前已配置凭据）。</p>
                 </div>
                 <div class="feature-head-actions">
                   ${badge(tmdbInfo.enabled ? '已启用' : (tmdbInfo.configured ? '已配置但未启用' : '未配置'), tmdbInfo.enabled ? 'success' : 'neutral')}
@@ -1624,7 +1717,31 @@
                   <small>${tmdbInfo.api_key_configured ? '当前已配置（不会回显）；留空保持不变' : '当前未配置'}</small>
                 </label>
               </div>
-              <p class="form-hint">两种凭据至少填写一种即可；WebUI 凭据保存在本地 SQLite（runtime_settings），不会在日志或接口中回显。清除 WebUI 凭据后，如 .env 仍有配置会自动回退使用 .env。</p>
+              <div class="form-grid three" style="margin-top:14px">
+                <label class="field" for="tmdb-language">
+                  <span>TMDB 匹配语言</span>
+                  <select id="tmdb-language">${tmdbLanguageOptions}</select>
+                  <small>中文候选使用此语言；纯英文候选固定使用 en-US 查询</small>
+                </label>
+                <label class="field" for="tmdb-timeout-seconds">
+                  <span>请求超时（秒）</span>
+                  <input id="tmdb-timeout-seconds" type="number" min="1" max="60" step="1" value="${attr(tmdbInfo.timeout_seconds ?? 10)}">
+                  <small>TMDB 单次请求超时，1–60 秒</small>
+                </label>
+                <label class="field" for="tmdb-cache-days">
+                  <span>结果缓存（天）</span>
+                  <input id="tmdb-cache-days" type="number" min="0" max="3650" step="1" value="${attr(tmdbInfo.cache_days ?? 30)}">
+                  <small>SQLite 缓存天数，0 表示不缓存</small>
+                </label>
+              </div>
+              <label class="feature-toggle tmdb-enabled-toggle" for="tmdb-enabled">
+                <span class="feature-toggle-text">
+                  <strong>启用 TMDB 元数据辅助</strong>
+                  <small>关闭后不进行在线匹配；已保存的凭据与参数保留，可随时重新开启</small>
+                </span>
+                <input id="tmdb-enabled" type="checkbox" ${tmdbInfo.enabled_preference !== false ? 'checked' : ''}>
+              </label>
+              <p class="form-hint">两种凭据至少填写一种即可；所有 TMDB 设置（凭据、语言、超时、缓存、启停）都保存在本地 SQLite（runtime_settings），不会在日志或接口中回显。清除凭据后 TMDB 将停用，重新填写并保存即可恢复。</p>
               <p id="tmdb-settings-error" class="form-error" role="alert" hidden></p>
               <p id="tmdb-test-result" class="form-hint tmdb-test-result" role="status" aria-live="polite" hidden></p>
               <div class="settings-pane-actions" style="justify-content:flex-start">
@@ -1790,13 +1907,14 @@
                 ${badge(tmdbInfo.enabled ? '已启用' : (tmdbInfo.configured ? '已配置但未启用' : '未配置'), tmdbInfo.enabled ? 'success' : 'neutral')}
                 ${tmdbInfo.enabled
                   ? `当前来源：${tmdbInfo.source === 'web' ? 'WebUI 保存的凭据' : '.env 环境变量'}；匹配语言 ${escapeHtml(tmdbInfo.language || 'zh-CN')}；仅在需要时辅助 CAT3 标题/年份识别，结果会缓存。`
-                  : '可在「识别与规则 → TMDB 元数据辅助」或宿主机 .env 填写 TMDB_ACCESS_TOKEN（优先）/ TMDB_API_KEY；WebUI 保存后即时生效。'}
+                  : '请在「识别与规则 → TMDB 元数据辅助」中填写凭据与参数（访问令牌/API Key、语言、超时、缓存、启停），保存后即时生效。'}
               </div>
             </div>
           </section>
         </div>
       `;
 
+      enhanceCollapsibleSections(container);
       enhancePasswordInputs(container);
       $$('[data-settings-tab]', container).forEach((button) => {
         button.addEventListener('click', () => activateSettingsTab(button.dataset.settingsTab, true));
@@ -2233,18 +2351,41 @@
           setTmdbError('');
           const token = byId('tmdb-access-token').value.trim();
           const apiKey = byId('tmdb-api-key').value.trim();
-          if (!token && !apiKey) {
-            setTmdbError('请至少填写 TMDB Access Token 或 API Key');
+          const language = byId('tmdb-language').value;
+          const timeoutRaw = byId('tmdb-timeout-seconds').value.trim();
+          const cacheRaw = byId('tmdb-cache-days').value.trim();
+          const timeoutSeconds = Number(timeoutRaw);
+          const cacheDays = Number(cacheRaw);
+          if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 60) {
+            setTmdbError('请求超时必须是 1–60 之间的整数秒');
             return;
           }
+          if (!Number.isInteger(cacheDays) || cacheDays < 0 || cacheDays > 3650) {
+            setTmdbError('结果缓存天数必须是 0–3650 之间的整数');
+            return;
+          }
+          const enabled = byId('tmdb-enabled').checked;
           tmdbSaveBtn.disabled = true;
           tmdbSaveBtn.textContent = '保存中…';
           try {
-            await api('/api/settings/tmdb', {
+            const result = await api('/api/settings/tmdb', {
               method: 'POST',
-              body: { access_token: token || null, api_key: apiKey || null },
+              body: {
+                access_token: token || null,
+                api_key: apiKey || null,
+                language,
+                timeout_seconds: timeoutSeconds,
+                cache_days: cacheDays,
+                enabled,
+              },
             });
-            toast('TMDB 凭据已保存并立即生效', 'success');
+            const tmdb = result.tmdb || {};
+            toast(
+              tmdb.configured
+                ? (tmdb.enabled ? 'TMDB 设置已保存并立即生效' : 'TMDB 设置已保存（当前已关闭）')
+                : 'TMDB 参数已保存；尚未配置凭据',
+              tmdb.configured ? 'success' : 'info',
+            );
             await loadSettings();
           } catch (err) {
             if (err.status !== 401) setTmdbError(err.message || '保存 TMDB 设置失败');
@@ -2253,7 +2394,7 @@
           }
         });
         tmdbClearBtn.addEventListener('click', async () => {
-          if (!window.confirm('确认清除 WebUI 保存的 TMDB 凭据？若 .env 仍有配置，将回退使用 .env。')) return;
+          if (!window.confirm('确认清除 WebUI 保存的 TMDB 凭据？语言、超时、缓存与启停参数会保留，清除后 TMDB 将停用。')) return;
           setTmdbError('');
           tmdbSaveBtn.disabled = true;
           tmdbClearBtn.disabled = true;

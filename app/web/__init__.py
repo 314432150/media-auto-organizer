@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import threading
 from dataclasses import replace
@@ -31,6 +32,10 @@ from ..logging_setup import configure_logging, get_logger
 from ..metadata.tmdb import (
     TMDB_ACCESS_TOKEN_SETTING,
     TMDB_API_KEY_SETTING,
+    TMDB_CACHE_DAYS_SETTING,
+    TMDB_ENABLED_SETTING,
+    TMDB_LANGUAGE_SETTING,
+    TMDB_TIMEOUT_SETTING,
     TmdbClient,
     check_tmdb_credentials,
     enrich_with_tmdb,
@@ -71,6 +76,7 @@ from .security import (
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 SESSION_COOKIE = "media_organizer_session"
+REMEMBER_ME_HOURS = 24 * 30
 
 
 class WebConfigError(ValueError):
@@ -195,6 +201,7 @@ def verify_session_token(
 class LoginRequest(BaseModel):
     username: str
     password: str
+    remember: bool = False
 
 
 class ReviewEditRequest(BaseModel):
@@ -228,6 +235,10 @@ class TmdbSettingsRequest(BaseModel):
     access_token: Optional[str] = None
     api_key: Optional[str] = None
     clear: bool = False
+    language: Optional[str] = None
+    timeout_seconds: Optional[int] = None
+    cache_days: Optional[int] = None
+    enabled: Optional[bool] = None
 
 
 class TmdbTestRequest(BaseModel):
@@ -357,17 +368,24 @@ def create_app(
             raise HTTPException(status_code=500, detail="Web 认证尚未初始化")
         return auth
 
-    def set_session_cookie(response: JSONResponse, auth: dict) -> None:
+    def set_session_cookie(
+        response: JSONResponse, auth: dict, *, remember: bool = False
+    ) -> None:
+        session_hours = (
+            max(web_settings.session_hours, REMEMBER_ME_HOURS)
+            if remember
+            else web_settings.session_hours
+        )
         token = create_session_token(
             auth["username"],
             web_settings.secret_key,
-            session_hours=web_settings.session_hours,
+            session_hours=session_hours,
             version=int(auth["session_version"]),
         )
         response.set_cookie(
             key=SESSION_COOKIE,
             value=token,
-            max_age=web_settings.session_hours * 3600,
+            max_age=session_hours * 3600,
             httponly=True,
             samesite="lax",
             secure=web_settings.cookie_secure,
@@ -403,8 +421,10 @@ def create_app(
         )
         if not (username_ok and password_ok):
             return JSONResponse(status_code=401, content={"detail": "用户名或密码错误"})
-        response = JSONResponse(content={"username": auth["username"]})
-        set_session_cookie(response, auth)
+        response = JSONResponse(
+            content={"username": auth["username"], "remember": bool(payload.remember)}
+        )
+        set_session_cookie(response, auth, remember=bool(payload.remember))
         return response
 
     @app.post("/api/logout")
@@ -703,15 +723,11 @@ def create_app(
                 None,
                 "TMDB_SETTINGS_CHANGE",
                 now,
-                result="WebUI 凭据已清除",
+                result="WebUI TMDB 凭据已清除",
             )
         else:
             token = (payload.access_token or "").strip()
             api_key = (payload.api_key or "").strip()
-            if not token and not api_key:
-                raise HTTPException(
-                    status_code=400, detail="请至少填写 TMDB Access Token 或 API Key"
-                )
             if len(token) > 8192 or len(api_key) > 256:
                 raise HTTPException(status_code=400, detail="TMDB 凭据长度异常")
             changed: list[str] = []
@@ -731,11 +747,61 @@ def create_app(
                     log_result="已更新 WebUI TMDB API Key",
                 )
                 changed.append("API Key")
+            if payload.language is not None:
+                language = payload.language.strip()
+                if not re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?", language):
+                    raise HTTPException(
+                        status_code=400,
+                        detail="TMDB 语言格式不合法（示例：zh-CN、en-US）",
+                    )
+                database.set_setting(
+                    TMDB_LANGUAGE_SETTING,
+                    language,
+                    now,
+                    log_result=f"已更新 TMDB 语言: {language}",
+                )
+                changed.append("语言")
+            if payload.timeout_seconds is not None:
+                if not (1 <= int(payload.timeout_seconds) <= 60):
+                    raise HTTPException(
+                        status_code=400, detail="TMDB 超时时间需在 1–60 秒之间"
+                    )
+                database.set_setting(
+                    TMDB_TIMEOUT_SETTING,
+                    str(int(payload.timeout_seconds)),
+                    now,
+                    log_result="已更新 TMDB 超时时间",
+                )
+                changed.append("超时")
+            if payload.cache_days is not None:
+                if not (0 <= int(payload.cache_days) <= 3650):
+                    raise HTTPException(
+                        status_code=400, detail="TMDB 缓存天数需在 0–3650 天之间"
+                    )
+                database.set_setting(
+                    TMDB_CACHE_DAYS_SETTING,
+                    str(int(payload.cache_days)),
+                    now,
+                    log_result="已更新 TMDB 缓存天数",
+                )
+                changed.append("缓存天数")
+            if payload.enabled is not None:
+                database.set_setting(
+                    TMDB_ENABLED_SETTING,
+                    "true" if payload.enabled else "false",
+                    now,
+                    log_result=f"已{'启用' if payload.enabled else '关闭'} TMDB 元数据辅助",
+                )
+                changed.append("启用状态")
             database.add_operation_log(
                 None,
                 "TMDB_SETTINGS_CHANGE",
                 now,
-                result="已更新 WebUI 凭据: " + ", ".join(changed),
+                result=(
+                    "已更新 WebUI 设置: " + ", ".join(changed)
+                    if changed
+                    else "未修改 TMDB 设置"
+                ),
             )
         wake_worker(request)
         new_status, _ = _current_tmdb()

@@ -156,6 +156,31 @@ def test_check_tmdb_credentials_success_and_errors():
     assert missing["ok"] is False
 
 
+def test_database_tmdb_parameters_and_enabled_toggle(env):
+    env.database.set_setting(TMDB_API_KEY_SETTING, "web-key", "2026-01-01T00:00:00+00:00")
+    env.database.set_setting("tmdb_language", "zh-TW", "2026-01-01T00:00:00+00:00")
+    env.database.set_setting("tmdb_timeout_seconds", "25", "2026-01-01T00:00:00+00:00")
+    env.database.set_setting("tmdb_cache_days", "7", "2026-01-01T00:00:00+00:00")
+    env.database.set_setting("tmdb_enabled", "false", "2026-01-01T00:00:00+00:00")
+
+    settings = load_tmdb_settings(env.database, {})
+    assert settings.configured is True
+    assert settings.enabled is False
+    assert settings.language == "zh-TW"
+    assert settings.timeout_seconds == 25
+    assert settings.cache_days == 7
+    status = tmdb_status(env.database, {})
+    assert status["enabled"] is False
+    assert status["enabled_preference"] is False
+    assert status["timeout_seconds"] == 25
+    assert status["cache_days"] == 7
+
+    env.database.set_setting("tmdb_enabled", "true", "2026-01-01T00:00:00+00:00")
+    settings2 = load_tmdb_settings(env.database, {})
+    assert settings2.enabled is True
+    assert tmdb_status(env.database, {})["enabled_preference"] is True
+
+
 def test_tmdb_client_bearer_auth_parsing_and_cache(env):
     calls = []
 

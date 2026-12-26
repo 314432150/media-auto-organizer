@@ -33,9 +33,24 @@
           <span>密码</span>
           <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required>
         </label>
+        <div class="login-options">
+          <label class="login-remember" for="login-remember">
+            <input id="login-remember" type="checkbox">
+            <span>保持登录（30 天内免重新登录，仅限个人设备）</span>
+          </label>
+          <button id="forgot-password-btn" class="login-link-btn" type="button" aria-expanded="false" aria-controls="forgot-password-panel">忘记密码？</button>
+        </div>
         <p id="login-error" class="form-error" role="alert" hidden></p>
         <button id="login-submit" class="btn btn-primary btn-block" type="submit">登录</button>
       </form>
+      <section id="forgot-password-panel" class="forgot-password-panel" hidden>
+        <strong>重置 WebUI 登录密码</strong>
+        <p>WebUI 不提供在线自助重置。请在 NAS 终端执行以下容器内命令（无需旧密码）：</p>
+        <pre><code>cd /vol1/1000/docker/compose/media-organizer
+docker compose exec media-organizer python -m app.cli web-reset-password --config /app/config/config.yaml</code></pre>
+        <p>不指定 <code>--password</code> 时会自动生成随机新密码并只显示一次；如需同时修改用户名，可追加 <code>--username 新用户名</code>，或使用 <code>--password 新密码</code> 指定密码（至少 8 位）。重置后所有旧会话立即失效。</p>
+        <button id="forgot-password-close" class="btn btn-outline btn-sm" type="button">知道了</button>
+      </section>
       <p class="login-foot">会话通过 HTTP-only Cookie 保护，仅用于内网 / 本机管理。</p>
     </main>
   </div>

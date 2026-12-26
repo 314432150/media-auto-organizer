@@ -35,6 +35,10 @@ _YEAR_TOKEN_RE = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
 
 TMDB_ACCESS_TOKEN_SETTING = "tmdb_access_token"
 TMDB_API_KEY_SETTING = "tmdb_api_key"
+TMDB_LANGUAGE_SETTING = "tmdb_language"
+TMDB_TIMEOUT_SETTING = "tmdb_timeout_seconds"
+TMDB_CACHE_DAYS_SETTING = "tmdb_cache_days"
+TMDB_ENABLED_SETTING = "tmdb_enabled"
 
 
 @dataclass(frozen=True)
@@ -109,19 +113,51 @@ def _tmdb_explicitly_disabled(environ: Optional[Mapping[str, str]] = None) -> bo
     return raw in ("0", "false", "no", "off", "disabled")
 
 
+def _enabled_preference(
+    database: Optional[Database], environ: Optional[Mapping[str, str]]
+) -> bool:
+    if database is not None:
+        raw = database.get_setting(TMDB_ENABLED_SETTING)
+        if raw is not None and raw.strip() != "":
+            return raw.strip().lower() in ("1", "true", "yes", "on")
+    return not _tmdb_explicitly_disabled(environ)
+
+
+def _int_setting(
+    database: Optional[Database],
+    key: str,
+    min_value: int,
+    max_value: int,
+) -> Optional[int]:
+    if database is None:
+        return None
+    raw = database.get_setting(key)
+    if raw is None or raw.strip() == "":
+        return None
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        return None
+    if not (min_value <= value <= max_value):
+        return None
+    return value
+
+
 def load_tmdb_settings(
     database: Optional[Database] = None,
     environ: Optional[Mapping[str, str]] = None,
 ) -> TmdbSettings:
-    """解析当前生效的 TMDB 设置：WebUI（SQLite）凭据优先，其次环境变量。"""
+    """解析当前生效的 TMDB 设置：WebUI（SQLite）参数优先，其次环境变量回退。"""
 
     env = os.environ if environ is None else environ
     env_settings = load_tmdb_settings_from_env(env)
     db_token = ""
     db_key = ""
+    db_language = ""
     if database is not None:
         db_token = (database.get_setting(TMDB_ACCESS_TOKEN_SETTING) or "").strip()
         db_key = (database.get_setting(TMDB_API_KEY_SETTING) or "").strip()
+        db_language = (database.get_setting(TMDB_LANGUAGE_SETTING) or "").strip()
     if db_token or db_key:
         access_token = db_token
         api_key = db_key
@@ -129,12 +165,23 @@ def load_tmdb_settings(
         access_token = env_settings.access_token
         api_key = env_settings.api_key
     configured = bool(access_token or api_key)
-    enabled = configured and not _tmdb_explicitly_disabled(env)
+    language = db_language or env_settings.language
+    timeout_seconds = (
+        _int_setting(database, TMDB_TIMEOUT_SETTING, 1, 60)
+        or env_settings.timeout_seconds
+    )
+    cache_days = _int_setting(database, TMDB_CACHE_DAYS_SETTING, 0, 3650)
+    if cache_days is None:
+        cache_days = env_settings.cache_days
+    enabled = configured and _enabled_preference(database, env)
     return replace(
         env_settings,
         enabled=enabled,
         access_token=access_token,
         api_key=api_key,
+        language=language,
+        timeout_seconds=timeout_seconds,
+        cache_days=cache_days,
     )
 
 
@@ -152,6 +199,7 @@ def tmdb_status(
         db_token = (database.get_setting(TMDB_ACCESS_TOKEN_SETTING) or "").strip()
         db_key = (database.get_setting(TMDB_API_KEY_SETTING) or "").strip()
     settings = load_tmdb_settings(database, env)
+    enabled_preference = _enabled_preference(database, env)
     if db_token or db_key:
         source = "web"
     elif env_settings.configured:
@@ -161,7 +209,10 @@ def tmdb_status(
     return {
         "configured": settings.configured,
         "enabled": settings.enabled,
+        "enabled_preference": enabled_preference,
         "language": settings.language,
+        "timeout_seconds": settings.timeout_seconds,
+        "cache_days": settings.cache_days,
         "source": source,
         "access_token_configured": bool(settings.access_token),
         "api_key_configured": bool(settings.api_key),
@@ -665,6 +716,10 @@ def enrich_with_tmdb(
 __all__ = [
     "TMDB_ACCESS_TOKEN_SETTING",
     "TMDB_API_KEY_SETTING",
+    "TMDB_LANGUAGE_SETTING",
+    "TMDB_TIMEOUT_SETTING",
+    "TMDB_CACHE_DAYS_SETTING",
+    "TMDB_ENABLED_SETTING",
     "TmdbClient",
     "TmdbMovie",
     "TmdbSettings",
