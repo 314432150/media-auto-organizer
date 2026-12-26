@@ -240,7 +240,7 @@ docker compose start
   - 推送 `v*` 标签：运行测试并推送版本标签（如 `v1.0.0`）与 `sha-<短哈希>`；
   - Pull Request：只运行测试，不推送镜像；
   - `workflow_dispatch`：支持在 GitHub Actions 页面手动重跑发布。
-- **镜像地址**：`ghcr.io/314432150/media-auto-organizer`（`linux/amd64,linux/arm64`）。
+- **镜像地址**：`ghcr.io/314432150/media-auto-organizer`（`linux/amd64`，匹配当前 fnOS x86_64 环境）。
 - **为什么不在每个分支 push 都发布**：功能分支提交会快速产生大量无用镜像标签；以 `main` 作为可部署分支、`v*` 作为正式版本即可，且每次都先通过 pytest 再构建。
 
 ### 8.2 NAS 侧 Compose
