@@ -35,7 +35,9 @@ def test_deploy_guide_covers_required_topics():
         "/vol1/1000/docker/compose/media-organizer",
         "/vol1/1000/docker/appdata/media-organizer",
         "docker compose config",
-        "docker compose build",
+        "docker compose pull",
+        "ghcr.io/314432150/media-auto-organizer",
+        ".github/workflows/docker.yml",
         "docker compose up -d",
         "dry_run",
         "DOWNLOADS_MODE",
@@ -44,5 +46,21 @@ def test_deploy_guide_covers_required_topics():
         "Web 审核界面",
         "WEBUI_PASSWORD",
         "WEBUI_HOST_PORT",
+        "TMDB_ACCESS_TOKEN",
+        "TMDB_API_KEY",
     ):
         assert keyword in text
+
+
+def test_github_actions_publishes_remote_image_on_push():
+    workflow = (PROJECT_ROOT / ".github" / "workflows" / "docker.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "name: Test and Publish Docker Image" in workflow
+    assert "push:" in workflow
+    assert "main" in workflow
+    assert "workflow_dispatch" in workflow
+    assert "ghcr.io/314432150/media-auto-organizer" in workflow
+    assert "packages: write" in workflow
+    assert "docker/build-push-action" in workflow
+    assert "pytest" in workflow
