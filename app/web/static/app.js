@@ -220,15 +220,16 @@
       toggle.type = 'button';
       toggle.className = 'collapse-toggle';
       toggle.dataset.collapseKey = key;
-      header.insertBefore(toggle, header.firstChild);
+      actions.appendChild(toggle);
 
       const hasStored = Object.prototype.hasOwnProperty.call(collapsedState, key);
       const defaultCollapsed = card.dataset.defaultCollapsed === '1';
       const apply = (isCollapsed) => {
         card.classList.toggle('is-collapsed', isCollapsed);
         toggle.setAttribute('aria-expanded', String(!isCollapsed));
+        toggle.setAttribute('aria-label', isCollapsed ? '展开区块' : '收起区块');
         toggle.title = isCollapsed ? '展开区块' : '收起区块';
-        toggle.innerHTML = `<span class="collapse-chevron" aria-hidden="true">${isCollapsed ? '▸' : '▾'}</span><span>${isCollapsed ? '展开' : '收起'}</span>`;
+        toggle.innerHTML = `<span class="collapse-chevron" aria-hidden="true">${isCollapsed ? '▸' : '▾'}</span>`;
       };
       apply(hasStored ? Boolean(collapsedState[key]) : defaultCollapsed);
       toggle.addEventListener('click', (event) => {

@@ -664,10 +664,6 @@ textarea:focus-visible {
   min-width: 0;
 }
 
-.section-head > .collapse-toggle {
-  flex: 0 0 auto;
-  margin-top: 1px;
-}
 
 .section-head > .section-head-actions,
 .section-head > .feature-head-actions {
@@ -2338,14 +2334,16 @@ textarea.mono {
 .collapse-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 5px 9px;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  padding: 0;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: transparent;
   color: var(--muted);
-  font-size: 12px;
-  line-height: 1.2;
+  line-height: 1;
   cursor: pointer;
   white-space: nowrap;
   transition: background 0.15s, color 0.15s, border-color 0.15s;
@@ -2357,8 +2355,13 @@ textarea.mono {
   border-color: var(--border-strong, var(--border));
 }
 
+.collapse-toggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .collapse-chevron {
-  font-size: 11px;
+  font-size: 18px;
   line-height: 1;
 }
 
