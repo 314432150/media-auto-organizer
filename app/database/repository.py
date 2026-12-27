@@ -773,6 +773,37 @@ class Database:
                 result=log_result if log_result is not None else f"{key}={value}",
             )
 
+    def set_settings(
+        self,
+        updates: Sequence[tuple[str, str, Optional[str]]],
+        now_iso: str,
+    ) -> None:
+        """在同一事务内写入多组设置及操作日志；任一步失败会整体回滚。"""
+        if not updates:
+            return
+        with self._connect() as conn:
+            for key, value, log_result in updates:
+                conn.execute(
+                    """
+                    INSERT INTO runtime_settings (key, value, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET
+                        value = excluded.value, updated_at = excluded.updated_at
+                    """,
+                    (key, value, now_iso),
+                )
+                self._log(
+                    conn,
+                    None,
+                    "SETTING_CHANGE",
+                    now_iso,
+                    result=(
+                        log_result
+                        if log_result is not None
+                        else f"{key}={value}"
+                    ),
+                )
+
     def delete_settings(self, keys: Sequence[str]) -> None:
         if not keys:
             return

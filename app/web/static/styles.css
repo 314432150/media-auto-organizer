@@ -659,6 +659,19 @@ textarea:focus-visible {
   margin-bottom: 16px;
 }
 
+.section-head > :first-child {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.section-head > .section-head-actions,
+.section-head > .feature-head-actions {
+  flex: 0 0 auto;
+  margin-left: auto;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+}
+
 .section-head h2 {
   margin: 0;
   font-size: 17px;
@@ -2121,9 +2134,16 @@ textarea.mono {
     flex-direction: column;
   }
 
+  .section-head > :first-child {
+    flex-basis: 100%;
+  }
+
+  .section-head > .section-head-actions,
+  .section-head > .feature-head-actions,
   .feature-head-actions {
     width: 100%;
-    justify-content: space-between;
+    justify-content: flex-end;
+    flex-wrap: wrap;
   }
 }
 
@@ -2345,6 +2365,14 @@ textarea.mono {
 }
 
 .settings-section.is-collapsed > .section-head {
+  margin-bottom: 0;
+}
+
+.settings-section.is-collapsed > .section-head .hint {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  overflow: hidden;
   margin-bottom: 0;
 }
 

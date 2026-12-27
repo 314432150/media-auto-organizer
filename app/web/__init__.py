@@ -730,69 +730,85 @@ def create_app(
             api_key = (payload.api_key or "").strip()
             if len(token) > 8192 or len(api_key) > 256:
                 raise HTTPException(status_code=400, detail="TMDB 凭据长度异常")
-            changed: list[str] = []
-            if token:
-                database.set_setting(
-                    TMDB_ACCESS_TOKEN_SETTING,
-                    token,
-                    now,
-                    log_result="已更新 WebUI TMDB Access Token",
-                )
-                changed.append("Access Token")
-            if api_key:
-                database.set_setting(
-                    TMDB_API_KEY_SETTING,
-                    api_key,
-                    now,
-                    log_result="已更新 WebUI TMDB API Key",
-                )
-                changed.append("API Key")
+            # 先完整校验所有字段，再一次性写入，避免部分字段生效造成半更新状态。
+            language = None
             if payload.language is not None:
                 language = payload.language.strip()
-                if not re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?", language):
+                if not re.fullmatch(
+                    r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?", language
+                ):
                     raise HTTPException(
                         status_code=400,
                         detail="TMDB 语言格式不合法（示例：zh-CN、en-US）",
                     )
-                database.set_setting(
-                    TMDB_LANGUAGE_SETTING,
-                    language,
-                    now,
-                    log_result=f"已更新 TMDB 语言: {language}",
-                )
-                changed.append("语言")
+            timeout_seconds = None
             if payload.timeout_seconds is not None:
-                if not (1 <= int(payload.timeout_seconds) <= 60):
+                timeout_seconds = int(payload.timeout_seconds)
+                if not (1 <= timeout_seconds <= 60):
                     raise HTTPException(
                         status_code=400, detail="TMDB 超时时间需在 1–60 秒之间"
                     )
-                database.set_setting(
-                    TMDB_TIMEOUT_SETTING,
-                    str(int(payload.timeout_seconds)),
-                    now,
-                    log_result="已更新 TMDB 超时时间",
-                )
-                changed.append("超时")
+            cache_days = None
             if payload.cache_days is not None:
-                if not (0 <= int(payload.cache_days) <= 3650):
+                cache_days = int(payload.cache_days)
+                if not (0 <= cache_days <= 3650):
                     raise HTTPException(
                         status_code=400, detail="TMDB 缓存天数需在 0–3650 天之间"
                     )
-                database.set_setting(
-                    TMDB_CACHE_DAYS_SETTING,
-                    str(int(payload.cache_days)),
-                    now,
-                    log_result="已更新 TMDB 缓存天数",
+
+            updates: list[tuple[str, str, Optional[str]]] = []
+            changed: list[str] = []
+            if token:
+                updates.append(
+                    (
+                        TMDB_ACCESS_TOKEN_SETTING,
+                        token,
+                        "已更新 WebUI TMDB Access Token",
+                    )
+                )
+                changed.append("Access Token")
+            if api_key:
+                updates.append(
+                    (TMDB_API_KEY_SETTING, api_key, "已更新 WebUI TMDB API Key")
+                )
+                changed.append("API Key")
+            if language is not None:
+                updates.append(
+                    (
+                        TMDB_LANGUAGE_SETTING,
+                        language,
+                        f"已更新 TMDB 语言: {language}",
+                    )
+                )
+                changed.append("语言")
+            if timeout_seconds is not None:
+                updates.append(
+                    (
+                        TMDB_TIMEOUT_SETTING,
+                        str(timeout_seconds),
+                        "已更新 TMDB 超时时间",
+                    )
+                )
+                changed.append("超时")
+            if cache_days is not None:
+                updates.append(
+                    (
+                        TMDB_CACHE_DAYS_SETTING,
+                        str(cache_days),
+                        "已更新 TMDB 缓存天数",
+                    )
                 )
                 changed.append("缓存天数")
             if payload.enabled is not None:
-                database.set_setting(
-                    TMDB_ENABLED_SETTING,
-                    "true" if payload.enabled else "false",
-                    now,
-                    log_result=f"已{'启用' if payload.enabled else '关闭'} TMDB 元数据辅助",
+                updates.append(
+                    (
+                        TMDB_ENABLED_SETTING,
+                        "true" if payload.enabled else "false",
+                        f"已{'启用' if payload.enabled else '关闭'} TMDB 元数据辅助",
+                    )
                 )
                 changed.append("启用状态")
+            database.set_settings(updates, now)
             database.add_operation_log(
                 None,
                 "TMDB_SETTINGS_CHANGE",

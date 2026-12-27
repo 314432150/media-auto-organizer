@@ -193,25 +193,37 @@
       const titleText =
         header.querySelector('h2, h3')?.textContent?.trim() || `block-${index}`;
       const key = card.id || `section:${titleText}`;
-      const actions = document.createElement('div');
-      actions.className = 'section-head-actions';
-      Array.from(header.children)
+      const headerChildren = Array.from(header.children);
+      let actions = headerChildren
         .slice(1)
-        .forEach((node) => actions.appendChild(node));
+        .find(
+          (child) =>
+            child.classList.contains('section-head-actions') ||
+            child.classList.contains('feature-head-actions'),
+        );
+      if (!actions) {
+        actions = document.createElement('div');
+        actions.className = 'section-head-actions';
+      }
+      headerChildren.slice(1).forEach((node) => {
+        if (node !== actions) actions.appendChild(node);
+      });
+      if (!actions.parentNode) header.appendChild(actions);
       const toggle = document.createElement('button');
       toggle.type = 'button';
       toggle.className = 'collapse-toggle';
       toggle.dataset.collapseKey = key;
       actions.appendChild(toggle);
-      header.appendChild(actions);
 
+      const hasStored = Object.prototype.hasOwnProperty.call(collapsedState, key);
+      const defaultCollapsed = card.dataset.defaultCollapsed === '1';
       const apply = (isCollapsed) => {
         card.classList.toggle('is-collapsed', isCollapsed);
         toggle.setAttribute('aria-expanded', String(!isCollapsed));
         toggle.title = isCollapsed ? '展开区块' : '收起区块';
         toggle.innerHTML = `<span class="collapse-chevron" aria-hidden="true">${isCollapsed ? '▸' : '▾'}</span><span>${isCollapsed ? '展开' : '收起'}</span>`;
       };
-      apply(Boolean(collapsedState[key]));
+      apply(hasStored ? Boolean(collapsedState[key]) : defaultCollapsed);
       toggle.addEventListener('click', (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -1537,7 +1549,7 @@
       const cat3Defaults = defaults.cat3 || {};
 
       const commonRecognitionHtml = `
-        <div class="card panel settings-section">
+        <div class="card panel settings-section" data-default-collapsed="1">
           <div class="section-head">
             <div>
               <h2>通用识别规则</h2>
@@ -1694,7 +1706,7 @@
               <div id="quick-test-result" class="quick-test-result" hidden></div>
             </div>
 
-            <div class="card panel settings-section" id="tmdb-settings-card">
+            <div class="card panel settings-section" id="tmdb-settings-card" data-default-collapsed="1">
               <div class="section-head">
                 <div>
                   <h2>TMDB 元数据辅助</h2>
@@ -1754,7 +1766,7 @@
             ${commonRecognitionHtml}
             <div class="feature-off-note" id="dual-disabled-warning" hidden>JAV 识别与 CAT3 识别均已关闭：所有媒体条目都会进入人工审核，不会自动识别与归档。</div>
 
-            <div class="card panel settings-section feature-card" data-feature-card="jav">
+            <div class="card panel settings-section feature-card" data-feature-card="jav" data-default-collapsed="1">
               <div class="section-head feature-head">
                 <div>
                   <h2>JAV 识别</h2>
@@ -1771,7 +1783,7 @@
               </div>
             </div>
 
-            <div class="card panel settings-section feature-card" data-feature-card="cat3">
+            <div class="card panel settings-section feature-card" data-feature-card="cat3" data-default-collapsed="1">
               <div class="section-head feature-head">
                 <div>
                   <h2>CAT3 识别</h2>
@@ -1788,7 +1800,7 @@
               </div>
             </div>
 
-            <div class="card panel settings-section">
+            <div class="card panel settings-section" data-default-collapsed="1">
               <div class="section-head">
                 <div>
                   <h2>探测与伴随文件</h2>
@@ -1799,7 +1811,7 @@
               ${scanBodyHtml}
             </div>
 
-            <p class="form-hint">识别规则（通用、JAV、CAT3、探测与伴随文件）会一起进入预览；确认前不会写入运行时设置。</p>
+            <p class="form-hint">各规则卡片默认收起以保持页面清晰，展开/收起状态会自动记住；通用识别规则、JAV 识别、CAT3 识别、探测与伴随文件会一起进入预览，确认前不会写入运行时设置。</p>
             <p class="form-error runtime-error" role="alert" hidden></p>
             <div class="settings-pane-actions">
               <button class="btn btn-outline btn-sm" type="button" data-recognition-reset-all>恢复全部默认</button>

@@ -195,6 +195,7 @@ def test_static_ui_and_unauthenticated_access(env):
     assert "initializeCollapsible" not in js.text
     assert "enhanceCollapsibleSections" in js.text
     assert "collapse-toggle" in js.text
+    assert "data-default-collapsed" in js.text
     assert "login-remember" in js.text
     assert "forgot-password-panel" in js.text
     assert "/api/settings/tmdb/test" in js.text
@@ -215,6 +216,7 @@ def test_static_ui_and_unauthenticated_access(env):
     assert ".icon-eye-off" in css.text
     assert ".collapse-toggle" in css.text
     assert ".is-collapsed" in css.text
+    assert ".section-head > :first-child" in css.text
     assert ".forgot-password-panel" in css.text
     assert ".login-remember" in css.text
 
@@ -834,6 +836,84 @@ def test_tmdb_settings_webui_save_clear_and_preview_uses_credentials(env, monkey
 
     empty = client.post("/api/settings/tmdb", json={})
     assert empty.status_code == 200
+
+
+def test_tmdb_settings_validation_is_atomic(env, monkeypatch):
+    monkeypatch.delenv("TMDB_ACCESS_TOKEN", raising=False)
+    monkeypatch.delenv("TMDB_API_KEY", raising=False)
+    monkeypatch.delenv("TMDB_ENABLED", raising=False)
+    app = _make_app(env)
+    client = TestClient(app)
+    _login(client)
+
+    initial = client.post(
+        "/api/settings/tmdb",
+        json={
+            "access_token": "old-token",
+            "language": "en-US",
+            "timeout_seconds": 15,
+            "cache_days": 10,
+        },
+    )
+    assert initial.status_code == 200
+    assert env.database.get_setting("tmdb_access_token") == "old-token"
+    assert env.database.get_setting("tmdb_language") == "en-US"
+
+    bad_language = client.post(
+        "/api/settings/tmdb",
+        json={
+            "access_token": "new-token",
+            "language": "bad lang",
+            "timeout_seconds": 30,
+            "cache_days": 0,
+        },
+    )
+    assert bad_language.status_code == 400
+    assert env.database.get_setting("tmdb_access_token") == "old-token"
+    assert env.database.get_setting("tmdb_language") == "en-US"
+    assert env.database.get_setting("tmdb_timeout_seconds") == "15"
+    assert env.database.get_setting("tmdb_cache_days") == "10"
+
+    bad_timeout = client.post(
+        "/api/settings/tmdb",
+        json={
+            "access_token": "new-token",
+            "language": "zh-TW",
+            "timeout_seconds": 61,
+            "cache_days": 5,
+        },
+    )
+    assert bad_timeout.status_code == 400
+    assert env.database.get_setting("tmdb_access_token") == "old-token"
+    assert env.database.get_setting("tmdb_language") == "en-US"
+    assert env.database.get_setting("tmdb_cache_days") == "10"
+
+    bad_cache = client.post(
+        "/api/settings/tmdb",
+        json={
+            "access_token": "new-token",
+            "timeout_seconds": 30,
+            "cache_days": 3651,
+        },
+    )
+    assert bad_cache.status_code == 400
+    assert env.database.get_setting("tmdb_access_token") == "old-token"
+    assert env.database.get_setting("tmdb_timeout_seconds") == "15"
+
+    valid = client.post(
+        "/api/settings/tmdb",
+        json={
+            "access_token": "new-token",
+            "language": "zh-TW",
+            "timeout_seconds": 30,
+            "cache_days": 0,
+        },
+    )
+    assert valid.status_code == 200
+    assert env.database.get_setting("tmdb_access_token") == "new-token"
+    assert env.database.get_setting("tmdb_language") == "zh-TW"
+    assert env.database.get_setting("tmdb_timeout_seconds") == "30"
+    assert env.database.get_setting("tmdb_cache_days") == "0"
 
 
 def test_login_remember_me_sets_longer_session_cookie(env):
