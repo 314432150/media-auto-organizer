@@ -196,6 +196,7 @@ def test_static_ui_and_unauthenticated_access(env):
     assert "enhanceCollapsibleSections" in js.text
     assert "collapse-toggle" in js.text
     assert "data-default-collapsed" in js.text
+    assert "section-head-title" in js.text
     assert "login-remember" in js.text
     assert "forgot-password-panel" in js.text
     assert "/api/settings/tmdb/test" in js.text
@@ -216,7 +217,7 @@ def test_static_ui_and_unauthenticated_access(env):
     assert ".icon-eye-off" in css.text
     assert ".collapse-toggle" in css.text
     assert ".is-collapsed" in css.text
-    assert ".section-head > :first-child" in css.text
+    assert ".section-head-title" in css.text
     assert ".forgot-password-panel" in css.text
     assert ".login-remember" in css.text
 

@@ -652,16 +652,21 @@ textarea:focus-visible {
 
 .section-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
   margin-bottom: 16px;
 }
 
-.section-head > :first-child {
+.section-head > .section-head-title {
   flex: 1 1 0;
   min-width: 0;
+}
+
+.section-head > .collapse-toggle {
+  flex: 0 0 auto;
+  margin-top: 1px;
 }
 
 .section-head > .section-head-actions,
@@ -2131,11 +2136,8 @@ textarea.mono {
 
   .feature-head {
     align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .section-head > :first-child {
-    flex-basis: 100%;
+    flex-direction: row;
+    flex-wrap: wrap;
   }
 
   .section-head > .section-head-actions,

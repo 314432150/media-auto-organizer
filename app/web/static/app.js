@@ -194,6 +194,13 @@
         header.querySelector('h2, h3')?.textContent?.trim() || `block-${index}`;
       const key = card.id || `section:${titleText}`;
       const headerChildren = Array.from(header.children);
+      const titleNode = headerChildren.find(
+        (child) =>
+          !child.classList.contains('collapse-toggle') &&
+          !child.classList.contains('section-head-actions') &&
+          !child.classList.contains('feature-head-actions'),
+      );
+      if (titleNode) titleNode.classList.add('section-head-title');
       let actions = headerChildren
         .slice(1)
         .find(
@@ -206,14 +213,14 @@
         actions.className = 'section-head-actions';
       }
       headerChildren.slice(1).forEach((node) => {
-        if (node !== actions) actions.appendChild(node);
+        if (node !== actions && node !== titleNode) actions.appendChild(node);
       });
       if (!actions.parentNode) header.appendChild(actions);
       const toggle = document.createElement('button');
       toggle.type = 'button';
       toggle.className = 'collapse-toggle';
       toggle.dataset.collapseKey = key;
-      actions.appendChild(toggle);
+      header.insertBefore(toggle, header.firstChild);
 
       const hasStored = Object.prototype.hasOwnProperty.call(collapsedState, key);
       const defaultCollapsed = card.dataset.defaultCollapsed === '1';
